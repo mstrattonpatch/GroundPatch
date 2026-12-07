@@ -401,6 +401,7 @@ function loadGeometry(geom, label){
   searchGeom = geom;
   bufferMetres = 0;
   document.getElementById('bufferInput').value = 5000;
+  applyBufferFromInput(); // actually buffer searchGeom to 5km now, not just show "5000" in the box
 
   boundaryLayer = L.geoJSON(geom, { style:{ color:'#E81717', weight:2.5, fillColor:'#E81717', fillOpacity:0.08 } }).addTo(map);
   map.fitBounds(boundaryLayer.getBounds(), { padding:[40,40] });
@@ -624,7 +625,12 @@ map.on('click', async e=>{
    EPI intersects query) without touching boundaryGeom (what gets
    drawn as the site outline on the figure itself).
 ========================================================= */
-document.getElementById('applyBuffer').addEventListener('click', ()=>{
+// Factored out so the 5km default shown in the input is actually in
+// effect the moment a site loads, not just a cosmetic placeholder that
+// silently did nothing until "Apply" was clicked - that gap is exactly
+// why "clip to site boundary OFF" wasn't showing a 5km extent: searchGeom
+// was still just the unbuffered boundary because Apply had never run.
+function applyBufferFromInput(){
   if(!boundaryGeom) return;
   const metres = Math.max(0, Number(document.getElementById('bufferInput').value) || 0);
   bufferMetres = metres;
@@ -636,6 +642,9 @@ document.getElementById('applyBuffer').addEventListener('click', ()=>{
   }else{
     searchGeom = boundaryGeom;
   }
+}
+document.getElementById('applyBuffer').addEventListener('click', ()=>{
+  applyBufferFromInput();
   document.getElementById('discoveryStatus').innerHTML = '<span class="ok">Buffer updated — run the layer search again to pick up the new area.</span>';
 });
 
@@ -1440,6 +1449,13 @@ async function exportFigurePng(){
   const transparency = transparencyFactor();
   const warnings = [];
   const legendMode = document.getElementById('legendPlacementSelect').value; // 'side' | 'inmap'
+  // Forces Leaflet to re-measure its container right now, rather than
+  // trusting whatever size it last cached - a stale cached size (from
+  // before the legend layout, basemap, or any other control changed
+  // things post-compose) is exactly what would make the export's bbox
+  // math disagree with what's actually on screen despite reading the
+  // same zoom/centre.
+  figureMap.invalidateSize();
   // The map panel is sized to EXACTLY match the live figureMap's current
   // pixel size (not a fixed constant) - this is the fix for the export
   // showing a different crop/scale than what was on screen: same zoom
