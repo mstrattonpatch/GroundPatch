@@ -153,7 +153,7 @@
 
   .leaflet-popup-content{ font-family:var(--sans); font-size:12.5px; }
   .lot-label-tooltip{ background:none; border:none; box-shadow:none; font-weight:700; font-size:11px; color:#1A1C1A; text-shadow:0 0 3px #fff, 0 0 3px #fff, 0 0 3px #fff; }
-  .poly-label-tooltip{ background:none; border:none; box-shadow:none; font-weight:700; font-size:11px; color:#1A1C1A; text-shadow:0 0 3px #fff, 0 0 3px #fff, 0 0 3px #fff, 0 0 3px #fff; pointer-events:none; }
+  .poly-label-tooltip{ background:none; border:none; box-shadow:none; font-family:Arial, sans-serif; font-weight:400; font-size:10.7px; color:#000000; text-shadow:0 0 2.7px #fff, 0 0 2.7px #fff, 0 0 2.7px #fff, 0 0 2.7px #fff; pointer-events:none; }
 
   .select-lot-banner{
     position:absolute; top:14px; left:50%; transform:translateX(-50%); z-index:1000;
@@ -1154,6 +1154,38 @@ function labelTextFor(renderer, props){
   return null;
 }
 
+// Agreed per-layer label spec (ported from the QGIS label settings):
+// explicit "{FIELD}" text templates per discovered layer name, read
+// straight off the feature's own attributes rather than derived from
+// the renderer. `null` suppresses labels for that layer entirely. A
+// layer not listed here (anything outside this specific set) falls
+// back to labelTextFor()'s generic "same field as the symbology" rule.
+const LAYER_LABEL_TEMPLATES = {
+  'Floor Space Ratio': '{FSR}:1',
+  'Height of Building': '{MAX_B_H} {UNITS}',
+  'Land Zoning': '{SYM_CODE}',
+  'Lot Size': '{LOT_SIZE} {UNITS}',
+  'Heritage': null,
+};
+function formatLabelTemplate(template, props){
+  return template.replace(/\{(\w+)\}/g, (_, field)=> props[field] == null ? '' : String(props[field]));
+}
+function labelTextForLayer(layerName, renderer, props){
+  if(Object.prototype.hasOwnProperty.call(LAYER_LABEL_TEMPLATES, layerName)){
+    const template = LAYER_LABEL_TEMPLATES[layerName];
+    if(template == null) return null;
+    const text = formatLabelTemplate(template, props).trim();
+    return text || null;
+  }
+  return labelTextFor(renderer, props);
+}
+
+// Labels are only shown at 1:10,000 or larger (more zoomed in) scales,
+// with no upper (zoomed-in-further) limit - matches the agreed spec's
+// visibility rule. "Larger scale" means a SMALLER ratio denominator.
+const LABEL_MIN_SCALE_DENOM = 10000;
+function labelsVisibleAtScale(scale){ return scale <= LABEL_MIN_SCALE_DENOM; }
+
 // Clips each feature to targetGeom so a parcel-sized zoning/FSR polygon
 // doesn't spill out past whatever area is actually being shown. A clip
 // failure (self-intersecting source geometry, which real cadastral/
@@ -1217,6 +1249,7 @@ function boundaryIsDotted(){
    Leaflet itself uses internally - no NSW-specific guessing here.
 ========================================================= */
 const DPI = 96; // the standard on-screen/print convention most web GIS tools use for "map scale"
+const PT_TO_PX = DPI / 72; // converts the agreed label spec's point sizes (8pt font, 2pt halo) to canvas pixels at the same DPI convention
 const WEB_MERCATOR_ORIGIN_RES = 156543.03392804097; // metres/pixel at zoom 0, equator
 function metresPerPixelAt(zoom, lat){ return WEB_MERCATOR_ORIGIN_RES * Math.cos(lat*Math.PI/180) / Math.pow(2, zoom); }
 function scaleFromZoom(zoom, lat){ return metresPerPixelAt(zoom, lat) * DPI / 0.0254; }
@@ -1297,6 +1330,9 @@ function initFigureMap(){
   // Leaflet reprojects itself regardless of container size or view.
   figureMap.on('moveend zoomend', scheduleBasemapOverlayRefresh);
   figureMap.on('zoomend', ()=>{ if(!scaleLocked) updateLiveScaleReadout(); });
+  // Labels only show at 1:10,000 or larger scales - re-evaluate (cheaply,
+  // every layer's features are already cached) whenever the zoom changes.
+  figureMap.on('zoomend', debounce(renderEpiLayers, 150));
 }
 
 function updateLiveScaleReadout(){
@@ -1406,6 +1442,9 @@ async function renderEpiLayersOn(targetMap, groupHolder, markers, afterRender){
   clearLabelMarkers(targetMap, markers);
   const mapLayers = layerRows.filter(r=>r.onMap);
   if(!mapLayers.length) return;
+  const center = targetMap.getCenter();
+  const labelsAllowed = document.getElementById('figLabelsToggle').checked
+    && labelsVisibleAtScale(scaleFromZoom(targetMap.getZoom(), center.lat));
   const group = L.layerGroup();
   for(const r of mapLayers){
     try{
@@ -1425,11 +1464,11 @@ async function renderEpiLayersOn(targetMap, groupHolder, markers, afterRender){
         }
       }).addTo(group);
 
-      if(document.getElementById('figLabelsToggle').checked){
+      if(labelsAllowed){
         gj.features.forEach(f=>{
           const style = computeFeatureStyle(renderer, f.properties||{}, excluded, 1);
           if(style.skip) return;
-          addLabelMarker(targetMap, markers, f.geometry, labelTextFor(renderer, f.properties||{}));
+          addLabelMarker(targetMap, markers, f.geometry, labelTextForLayer(r.name, renderer, f.properties||{}));
         });
       }
     }catch(err){
@@ -1450,6 +1489,9 @@ const mapEpiLayerHolder = { group: null };
 async function renderEpiLayersOnMainMap(){
   await renderEpiLayersOn(map, mapEpiLayerHolder, mapLabelMarkers, bringMainBoundaryToFront);
 }
+// Labels only show at 1:10,000 or larger scales - re-evaluate (cheaply,
+// every layer's features are already cached) whenever the zoom changes.
+map.on('zoomend', debounce(renderEpiLayersOnMainMap, 150));
 
 document.getElementById('transparencySlider').addEventListener('input', ()=>{
   document.getElementById('transparencyValue').textContent = document.getElementById('transparencySlider').value + '%';
@@ -1638,23 +1680,25 @@ function drawGeoJSONFeatures(ctx, gj, renderer, excluded, transparency, projectF
 }
 
 // Mirrors addLabelMarker() for the canvas export - same white-halo
-// convention as the live map's .poly-label-tooltip, same labelTextFor()
-// so the export can't show different codes than the live preview did.
-function drawFeatureLabels(ctx, gj, renderer, excluded, projectFn){
+// convention as the live map's .poly-label-tooltip, same labelTextForLayer()
+// so the export can't show different text than the live preview did.
+// Styling matches the agreed label spec: Arial 8pt regular black, 2pt
+// white halo at full opacity, horizontal placement with no offset.
+function drawFeatureLabels(ctx, gj, layerName, renderer, excluded, projectFn){
   (gj.features||[]).forEach(f=>{
     if(!f.geometry) return;
     const props = f.properties || {};
     if(computeFeatureStyle(renderer, props, excluded, 1).skip) return;
-    const text = labelTextFor(renderer, props);
+    const text = labelTextForLayer(layerName, renderer, props);
     if(!text) return;
     let pt;
     try{ pt = turf.pointOnFeature(f).geometry.coordinates; }catch(err){ return; }
     const [x, y] = projectFn(pt[0], pt[1]);
     ctx.save();
-    ctx.font = '700 11px Montserrat, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(255,255,255,0.9)';
+    ctx.font = `400 ${8*PT_TO_PX}px Arial, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.lineWidth = 2*PT_TO_PX; ctx.strokeStyle = '#FFFFFF';
     ctx.strokeText(text, x, y);
-    ctx.fillStyle = '#1A1C1A';
+    ctx.fillStyle = '#000000';
     ctx.fillText(text, x, y);
     ctx.restore();
   });
@@ -1811,8 +1855,8 @@ async function exportFigurePng(){
       const excluded = excludedCategories.get(r.id) || new Set();
       const gj = effectiveFeatures(rawGj);
       drawGeoJSONFeatures(ctx, gj, renderer, excluded, transparency, projectToCanvas);
-      if(document.getElementById('figLabelsToggle').checked){
-        drawFeatureLabels(ctx, gj, renderer, excluded, projectToCanvas);
+      if(document.getElementById('figLabelsToggle').checked && labelsVisibleAtScale(scale)){
+        drawFeatureLabels(ctx, gj, r.name, renderer, excluded, projectToCanvas);
       }
     }catch(err){ warnings.push(`${r.name} could not be loaded and was left off the figure.`); }
   }
