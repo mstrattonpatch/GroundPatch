@@ -1,0 +1,883 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Planning Figure Maker</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700&family=Lora:ital,wght@0,400;0,500;1,400&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css" />
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Turf.js/6.5.0/turf.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/shpjs/4.0.4/shp.min.js"></script>
+<style>
+  /* Same brand tokens as GroundPatch's index.html, trimmed to only what
+     this tool actually uses, for visual consistency with the other tool
+     planners already use day to day. */
+  :root{
+    --ink:#1A1C1A; --ink-soft:#5A5F5B; --ink-faint:#868B86;
+    --paper:#F4F0EE; --panel:#FFFFFF; --line:#E6E1DD; --line-strong:#CEC8C3;
+    --moss:#344E41; --moss-hover:#283D32; --moss-soft:#E9EDE1;
+    --red:#B13A3A; --amber:#A8741C; --amber-soft:#FBF2E1;
+    --serif:'Lora', Georgia, serif; --sans:'Montserrat', system-ui, -apple-system, 'Segoe UI', sans-serif;
+    --radius:10px; --radius-sm:7px;
+    --shadow-md:0 6px 24px -6px rgba(16,24,20,.18), 0 1px 3px rgba(16,24,20,.06);
+  }
+  *{box-sizing:border-box;}
+  html,body{height:100%;margin:0;}
+  body{ font-family:var(--sans); background:var(--paper); color:var(--ink); display:flex; height:100vh; overflow:hidden; -webkit-font-smoothing:antialiased; }
+  *{ scrollbar-width:thin; scrollbar-color:var(--line-strong) transparent; }
+  *::-webkit-scrollbar{ width:8px; } *::-webkit-scrollbar-thumb{ background:var(--line-strong); border-radius:8px; }
+
+  #sidebar{ width:380px; min-width:380px; background:var(--panel); border-right:1px solid var(--line); display:flex; flex-direction:column; }
+  #sidebar-scroll{ flex:1; overflow-y:auto; padding:0 0 40px; }
+  header.brand{ padding:20px 24px 16px; border-bottom:1px solid var(--line); }
+  header.brand h1{ font-family:var(--serif); font-size:20px; margin:0 0 2px; font-weight:500; }
+  header.brand p{ margin:0; font-size:12px; color:var(--ink-soft); }
+
+  section{ padding:18px 24px; border-bottom:1px solid var(--line); }
+  section h2{ font-family:var(--sans); font-size:11px; font-weight:700; letter-spacing:.06em; text-transform:uppercase; color:var(--ink-soft); margin:0 0 12px; }
+  section.disabled{ opacity:.45; pointer-events:none; }
+  p.note{ font-size:11.5px; line-height:1.5; color:var(--ink-soft); margin:0 0 10px; }
+
+  input[type=text], input[type=number], select{
+    width:100%; font-size:13px; padding:9px 11px; border:1px solid var(--line-strong);
+    border-radius:var(--radius-sm); background:var(--panel); color:var(--ink); font-family:inherit;
+  }
+  input:focus, select:focus{ outline:2px solid var(--moss-soft); border-color:var(--moss); }
+  label.field-label{ display:block; font-size:11px; font-weight:600; color:var(--ink-soft); margin:0 0 5px; }
+  .field{ margin-bottom:12px; }
+  .field:last-child{ margin-bottom:0; }
+  .row{ display:flex; gap:8px; }
+  .row > *{ flex:1; min-width:0; }
+
+  button{ font-family:inherit; cursor:pointer; border-radius:var(--radius-sm); border:1px solid transparent; font-weight:600; }
+  button.primary{ width:100%; padding:10px 14px; background:var(--moss); color:#fff; font-size:13px; }
+  button.primary:hover{ background:var(--moss-hover); }
+  button.primary:disabled{ background:var(--line-strong); color:var(--ink-faint); cursor:not-allowed; }
+  button.secondary{ width:100%; padding:9px 14px; background:var(--panel); color:var(--ink); border-color:var(--line-strong); font-size:12.5px; }
+  button.secondary:hover{ border-color:var(--moss); color:var(--moss); }
+  button.secondary.on{ background:var(--moss-soft); border-color:var(--moss); color:var(--moss); }
+  button.textbtn{ background:none; border:none; color:var(--moss); font-size:12px; padding:4px 0; text-decoration:underline; text-underline-offset:2px; }
+  button.icon-x{ background:none; border:none; color:var(--ink-faint); font-size:16px; line-height:1; padding:2px 6px; cursor:pointer; }
+
+  .ok{ color:var(--moss); } .err{ color:var(--red); }
+  .status-line{ font-size:12px; margin-top:8px; line-height:1.5; }
+
+  .layer-table{ font-size:12.5px; }
+  .layer-row{ display:flex; align-items:center; gap:8px; padding:6px 0; border-bottom:1px solid var(--line); }
+  .layer-row:last-child{ border-bottom:none; }
+  .layer-row .lr-name{ flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .layer-row .lr-count{ font-size:10.5px; color:var(--ink-faint); font-family:'IBM Plex Mono', monospace; flex:none; width:38px; text-align:right; }
+  .layer-row label.chk{ display:flex; align-items:center; gap:3px; font-size:10px; color:var(--ink-soft); flex:none; }
+  .layer-row.empty-row{ opacity:.5; }
+  .layer-group-head{ font-size:10.5px; font-weight:700; letter-spacing:.04em; text-transform:uppercase; color:var(--ink-faint); margin:12px 0 2px; }
+  .layer-group-head:first-child{ margin-top:0; }
+  .col-heads{ display:flex; gap:8px; padding-bottom:4px; border-bottom:1px solid var(--line-strong); font-size:9.5px; font-weight:700; text-transform:uppercase; letter-spacing:.05em; color:var(--ink-faint); }
+  .col-heads .lr-name{ flex:1; }
+  .col-heads span.chk-head{ flex:none; width:34px; text-align:center; }
+
+  #mainArea{ flex:1; position:relative; min-width:0; }
+  #mapStage, #figureStage{ position:absolute; inset:0; }
+  #figureStage{ display:none; background:#DADFD9; overflow:auto; }
+  #figureStage.show{ display:flex; flex-direction:column; align-items:center; padding:24px; }
+  #map{ width:100%; height:100%; }
+
+  #figureToolbar{ display:flex; gap:10px; margin-bottom:16px; }
+  #figureToolbar button{ padding:9px 18px; font-size:12.5px; }
+  #figureCanvasWrap{ background:#fff; box-shadow:var(--shadow-md); }
+  #figureCanvas{ display:block; max-width:100%; height:auto; }
+
+  .leaflet-popup-content{ font-family:var(--sans); font-size:12.5px; }
+  .lot-label-tooltip{ background:none; border:none; box-shadow:none; font-weight:700; font-size:11px; color:#1A1C1A; text-shadow:0 0 3px #fff, 0 0 3px #fff, 0 0 3px #fff; }
+
+  .select-lot-banner{
+    position:absolute; top:14px; left:50%; transform:translateX(-50%); z-index:1000;
+    background:var(--moss); color:#fff; padding:9px 18px; border-radius:999px; font-size:12.5px; font-weight:600;
+    box-shadow:var(--shadow-md); display:none;
+  }
+  .select-lot-banner.show{ display:block; }
+</style>
+</head>
+<body>
+
+<div id="sidebar">
+  <header class="brand">
+    <h1>Planning Figure Maker</h1>
+    <p>Search every EPI planning layer at a site, then compose a titled, scaled, cited figure &mdash; no more screenshotting the Spatial Viewer.</p>
+  </header>
+
+  <div id="sidebar-scroll">
+
+    <section>
+      <h2>1. Choose a site</h2>
+      <div class="field">
+        <label class="field-label" for="addressLotInput">Address or Lot/DP</label>
+        <div class="row">
+          <input type="text" id="addressLotInput" placeholder="e.g. 203 Rookwood Rd Chullora, or 100/DP789705">
+          <button class="secondary" id="runSearch" style="flex:none;width:auto;padding:9px 16px;">Search</button>
+        </div>
+      </div>
+      <div class="field">
+        <button class="secondary" id="toggleSelectLot">Click a lot on the map instead</button>
+      </div>
+      <div class="field">
+        <label class="field-label" for="boundaryFileInput">Or upload a boundary (.zip shapefile / .kml / .geojson)</label>
+        <input type="file" id="boundaryFileInput" accept=".zip,.kml,.geojson,.json">
+      </div>
+      <div class="status-line" id="siteStatus"></div>
+    </section>
+
+    <section id="bufferSection" class="disabled">
+      <h2>2. Search buffer</h2>
+      <p class="note">Searches the site boundary itself by default. Add a buffer to also pick up planning layers (e.g. heritage conservation areas, flood extents) that sit just outside the lot.</p>
+      <div class="field">
+        <label class="field-label" for="bufferInput">Buffer distance (metres)</label>
+        <div class="row">
+          <input type="number" id="bufferInput" value="0" min="0" max="2000" step="10">
+          <button class="secondary" id="applyBuffer" style="flex:none;width:auto;padding:9px 16px;">Apply</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="searchSection" class="disabled">
+      <h2>3. Search EPI planning layers</h2>
+      <p class="note">Queries every layer published on the NSW EPI Primary Planning Layers service (the same data behind the ePlanning Spatial Viewer) and checks which ones actually have something at this site.</p>
+      <button class="primary" id="runDiscovery">Search planning layers</button>
+      <div class="status-line" id="discoveryStatus"></div>
+    </section>
+
+    <section id="layersSection" class="disabled">
+      <h2>4. Choose layers</h2>
+      <p class="note">"Map" draws the layer; "Key" adds it to the figure's legend &mdash; independent, so you can show a layer for context without cluttering the key, or vice versa.</p>
+      <div class="col-heads"><span class="lr-name">Layer</span><span class="chk-head">Map</span><span class="chk-head">Key</span></div>
+      <div class="layer-table" id="layerList"></div>
+    </section>
+
+    <section id="figureSection" class="disabled">
+      <h2>5. Figure settings</h2>
+      <div class="field">
+        <label class="field-label" for="figureTitleInput">Title</label>
+        <input type="text" id="figureTitleInput" placeholder="e.g. Figure 3. Land Zoning Map">
+      </div>
+      <div class="field">
+        <label class="field-label" for="scaleSelect">Scale</label>
+        <div class="row">
+          <select id="scaleSelect">
+            <option value="500">1:500</option>
+            <option value="1000">1:1,000</option>
+            <option value="1500" selected>1:1,500</option>
+            <option value="2000">1:2,000</option>
+            <option value="2500">1:2,500</option>
+            <option value="5000">1:5,000</option>
+            <option value="10000">1:10,000</option>
+            <option value="20000">1:20,000</option>
+            <option value="custom">Custom&hellip;</option>
+          </select>
+          <input type="number" id="customScaleInput" placeholder="e.g. 3000" style="display:none;flex:none;width:100px;">
+        </div>
+      </div>
+      <div class="field">
+        <label class="field-label">Context layers</label>
+        <div class="row" style="gap:6px;">
+          <button class="secondary on" id="toggleCadastre" style="font-size:11px;padding:7px 8px;">Cadastre</button>
+          <button class="secondary" id="toggleBasemap" style="font-size:11px;padding:7px 8px;" title="Unverified NSW base-map service &mdash; check it loads before relying on it">Base map&nbsp;&#9888;</button>
+          <button class="secondary on" id="toggleBoundary" style="font-size:11px;padding:7px 8px;">Site outline</button>
+        </div>
+      </div>
+      <button class="primary" id="composeFigureBtn" style="margin-top:6px;">Compose figure</button>
+    </section>
+
+  </div>
+</div>
+
+<div id="mainArea">
+  <div id="mapStage">
+    <div class="select-lot-banner" id="selectLotBanner">Click a lot on the map to select it as your site</div>
+    <div id="map"></div>
+  </div>
+  <div id="figureStage">
+    <div id="figureToolbar">
+      <button class="secondary" id="backToEditBtn" style="width:auto;">&larr; Back to editing</button>
+      <button class="primary" id="downloadPngBtn" style="width:auto;">&#8681; Download PNG</button>
+    </div>
+    <div id="figureCanvasWrap"><canvas id="figureCanvas"></canvas></div>
+    <div class="status-line" id="exportStatus" style="margin-top:10px;"></div>
+  </div>
+</div>
+
+<script>
+/* =========================================================
+   Config — real NSW ArcGIS services. The proxy list and the
+   address/lot/cadastre endpoints are copied verbatim from GroundPatch
+   (index.html), where they're already proven working against these
+   exact hosts. The EPI service URL/id pattern for Land Zoning /
+   Minimum Lot Size is also lifted from there; this tool just asks that
+   SAME service for its full layer catalogue instead of two hardcoded
+   sublayers.
+========================================================= */
+const EPI_URL = 'https://mapprod3.environment.nsw.gov.au/arcgis/rest/services/Planning/EPI_Primary_Planning_Layers/MapServer';
+const CADASTRE_URL = 'https://maps.six.nsw.gov.au/arcgis/rest/services/public/NSW_Cadastre/MapServer';
+const CADASTRE_LOT_ID = 9;
+const LOT_SEARCH_URL = 'https://mapprod2.environment.nsw.gov.au/arcgis/rest/services/Common/LotSearch/MapServer';
+const ADDRESS_SEARCH_URL = 'https://mapprod2.environment.nsw.gov.au/arcgis/rest/services/Common/Admin_3857/MapServer';
+// Best guess at NSW Spatial Services' public base-map service (roads,
+// suburb labels, built-up areas) on the same host Cadastre already uses
+// successfully — this ONE endpoint is not independently verified from
+// this build (the sandbox that wrote this tool has no network access to
+// test it) and is off by default for that reason. Swap it here if it
+// turns out to be wrong or NSW renames/moves it.
+const BASEMAP_URL = 'https://maps.six.nsw.gov.au/arcgis/rest/services/public/NSW_Base_Map/MapServer';
+
+const LOCAL_PROXY = 'https://groundpatch-proxy.maxstratton12.workers.dev/?url=';
+const PROXY_HOSTS = ['spatialportalarcgis.dpie.nsw.gov.au', 'lmbc.nsw.gov.au', 'mapprod2.environment.nsw.gov.au', 'mapprod3.environment.nsw.gov.au', 'maps.six.nsw.gov.au', 'gis.environment.gov.au', 'data.bionet.nsw.gov.au'];
+function needsProxy(url){ try{ return PROXY_HOSTS.some(h => new URL(url).hostname.endsWith(h)); }catch(e){ return false; } }
+function withProxy(url){ return needsProxy(url) ? LOCAL_PROXY + encodeURIComponent(url) : url; }
+
+const ARCGIS_TIMEOUT_MS = 60000;
+async function arcgisFetchJSON(url){
+  try{ return await attemptArcgisFetchJSON(url); }
+  catch(err){ await new Promise(r=>setTimeout(r,1200)); return await attemptArcgisFetchJSON(url); }
+}
+async function attemptArcgisFetchJSON(url){
+  const controller = new AbortController();
+  const timer = setTimeout(()=> controller.abort(), ARCGIS_TIMEOUT_MS);
+  try{
+    const resp = await fetch(url, { signal: controller.signal });
+    if(!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const gj = await resp.json();
+    if(gj.error) throw new Error(gj.error.message || 'service returned an error');
+    return gj;
+  }catch(err){
+    if(err.name === 'AbortError') throw new Error(`timed out after ${ARCGIS_TIMEOUT_MS/1000}s`);
+    throw err;
+  }finally{ clearTimeout(timer); }
+}
+async function arcgisPostJSON(endpoint, params){
+  const controller = new AbortController();
+  const timer = setTimeout(()=> controller.abort(), ARCGIS_TIMEOUT_MS);
+  try{
+    const resp = await fetch(withProxy(endpoint), {
+      method:'POST', headers:{ 'Content-Type':'application/x-www-form-urlencoded' },
+      body: params.toString(), signal: controller.signal
+    });
+    if(!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const json = await resp.json();
+    if(json.error) throw new Error(json.error.message || 'service returned an error');
+    return json;
+  }catch(err){
+    if(err.name === 'AbortError') throw new Error(`timed out after ${ARCGIS_TIMEOUT_MS/1000}s`);
+    throw err;
+  }finally{ clearTimeout(timer); }
+}
+
+function toEsriRings(geom){
+  const polys = geom.type === 'Polygon' ? [geom.coordinates] : geom.coordinates;
+  const rings = [];
+  polys.forEach(p => p.forEach(ring => rings.push(ring)));
+  return { rings, spatialReference:{ wkid:4326 } };
+}
+function escHtml(s){ return String(s==null?'':s).replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+
+/* =========================================================
+   Map + site state
+========================================================= */
+const map = L.map('map', { zoomControl:true, preferCanvas:true }).setView([-33.87, 151.21], 11);
+L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
+  maxZoom:19, attribution:'Esri, Maxar, Earthstar Geographics'
+}).addTo(map);
+L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}', {
+  maxZoom:19, attribution:'Esri'
+}).addTo(map);
+
+let boundaryGeom = null;      // the site itself, WGS84 GeoJSON geometry
+let searchGeom = null;        // boundaryGeom, or buffered if a search buffer is set
+let bufferMetres = 0;
+let boundaryLayer = null;
+let bufferLayer = null;
+
+function clearBoundaryLayers(){
+  if(boundaryLayer){ map.removeLayer(boundaryLayer); boundaryLayer = null; }
+  if(bufferLayer){ map.removeLayer(bufferLayer); bufferLayer = null; }
+}
+
+function loadGeometry(geom, label){
+  clearBoundaryLayers();
+  boundaryGeom = geom;
+  searchGeom = geom;
+  bufferMetres = 0;
+  document.getElementById('bufferInput').value = 0;
+
+  boundaryLayer = L.geoJSON(geom, { style:{ color:'#E81717', weight:2.5, fillColor:'#E81717', fillOpacity:0.08 } }).addTo(map);
+  map.fitBounds(boundaryLayer.getBounds(), { padding:[40,40] });
+
+  let ha = 0;
+  try{ ha = turf.area(turf.feature(geom)) / 10000; }catch(e){ /* exotic geometry - skip the area readout */ }
+  document.getElementById('siteStatus').innerHTML = `<span class="ok">Loaded: ${escHtml(label)} (${ha.toFixed(2)} ha)</span>`;
+
+  setSelectLotActive(false);
+  ['bufferSection','searchSection'].forEach(id=> document.getElementById(id).classList.remove('disabled'));
+  ['layersSection','figureSection'].forEach(id=> document.getElementById(id).classList.add('disabled'));
+  document.getElementById('discoveryStatus').textContent = '';
+  document.getElementById('layerList').innerHTML = '';
+  layerRows = [];
+}
+
+/* =========================================================
+   Boundary file upload — identical parsing logic to GroundPatch's
+   index.html (extractGeometry/parseKML), since it's already proven
+   against real shapefile/KML/GeoJSON exports from QGIS/ArcGIS.
+========================================================= */
+function extractGeometry(gj){
+  if(!gj) throw new Error('empty file');
+  if(gj.type === 'FeatureCollection'){
+    const polys = gj.features.filter(f => f.geometry && (f.geometry.type==='Polygon' || f.geometry.type==='MultiPolygon'));
+    if(!polys.length) throw new Error('no polygon features found');
+    if(polys.length === 1) return polys[0].geometry;
+    const allRings = polys.flatMap(f => f.geometry.type==='Polygon' ? [f.geometry.coordinates] : f.geometry.coordinates);
+    return { type:'MultiPolygon', coordinates: allRings };
+  }
+  if(gj.type === 'Feature') return gj.geometry;
+  if(gj.type === 'Polygon' || gj.type === 'MultiPolygon') return gj;
+  throw new Error('no polygon geometry found');
+}
+function parseKML(text){
+  const doc = new DOMParser().parseFromString(text, 'text/xml');
+  const polys = doc.getElementsByTagName('Polygon');
+  if(!polys.length) throw new Error('no <Polygon> elements found in KML');
+  const rings = [];
+  for(const poly of polys){
+    const coordEls = poly.getElementsByTagName('coordinates');
+    if(!coordEls.length) continue;
+    const ring = coordEls[0].textContent.trim().split(/\s+/).map(pair=>{
+      const [lon, lat] = pair.split(',').map(Number); return [lon, lat];
+    });
+    rings.push(ring);
+  }
+  if(rings.length === 1) return { type:'Polygon', coordinates:[rings[0]] };
+  return { type:'MultiPolygon', coordinates: rings.map(r=>[r]) };
+}
+document.getElementById('boundaryFileInput').addEventListener('change', e=>{
+  const file = e.target.files[0];
+  if(!file) return;
+  const ext = file.name.split('.').pop().toLowerCase();
+  const statusEl = document.getElementById('siteStatus');
+  statusEl.innerHTML = `Reading <strong>${escHtml(file.name)}</strong>&hellip;`;
+  const fail = msg => statusEl.innerHTML = `<span class="err">${escHtml(msg)}</span>`;
+
+  if(ext==='geojson' || ext==='json'){
+    const reader = new FileReader();
+    reader.onload = ev => {
+      try{ const gj = JSON.parse(ev.target.result); loadGeometry(extractGeometry(gj), file.name); }
+      catch(err){ fail('Could not parse GeoJSON: ' + err.message); }
+    };
+    reader.readAsText(file);
+  }else if(ext==='kml'){
+    const reader = new FileReader();
+    reader.onload = ev => {
+      try{ loadGeometry(parseKML(ev.target.result), file.name); }
+      catch(err){ fail('Could not parse KML: ' + err.message); }
+    };
+    reader.readAsText(file);
+  }else if(ext==='zip'){
+    if(typeof shp === 'undefined'){ fail('Shapefile support did not load - check network access, or export as GeoJSON/KML instead.'); return; }
+    const reader = new FileReader();
+    reader.onload = ev => {
+      shp(ev.target.result).then(gj=> loadGeometry(extractGeometry(gj), file.name))
+        .catch(err=> fail('Could not parse shapefile: ' + err.message));
+    };
+    reader.readAsArrayBuffer(file);
+  }else{
+    fail('Unsupported file type: .' + ext);
+  }
+});
+
+/* =========================================================
+   Address / Lot-DP search — same two-service pattern as GroundPatch:
+   Lot/DP goes straight to the Lot Search service; an address is
+   geocoded to a point, then resolved to whichever lot contains it.
+========================================================= */
+function looksLikeLotDP(q){ return /\b(DP|SP)\s?\d+/i.test(q); }
+
+async function fetchLotByPlanLabel(input){
+  const cleaned = input.replace(/\s+/g,'').toUpperCase().replace(/'/g,"''");
+  const parts = cleaned.split('/');
+  const planNumber = parts[parts.length-1].replace(/^(DP|SP)/, '');
+  const lotNumber = parts.length > 1 ? parts[0] : null;
+  const where = lotNumber ? `LOT_DP LIKE '${lotNumber}/${planNumber}%'` : `LOT_DP LIKE '%/${planNumber}'`;
+  const params = new URLSearchParams({ f:'geojson', where, outFields:'*', returnGeometry:'true', outSR:'4326', resultRecordCount: lotNumber ? '6' : '12' });
+  let gj;
+  try{ gj = await arcgisFetchJSON(withProxy(`${LOT_SEARCH_URL}/0/query?${params.toString()}`)); }
+  catch(err){ if(/failed to execute query/i.test(err.message)) gj = { features: [] }; else throw err; }
+  const feats = gj.features || [];
+  if(feats.length === 0) throw new Error(`No lot found matching "${input}". Check the Lot/DP format (e.g. 1/DP709613).`);
+  if(feats.length > 1){
+    const labels = feats.map(f => f.properties.LOT_DP).join(', ');
+    throw new Error(`Multiple lots matched - be more specific: ${labels}`);
+  }
+  return feats[0].geometry;
+}
+
+const ADDR_TABLE = 'GURAS_DELIVERY.sde.ADDRESSSTRING_V';
+function addrField(name){ return `${ADDR_TABLE}.${name}`; }
+function pickField(props, name){
+  if(props[name] !== undefined) return props[name];
+  const key = Object.keys(props).find(k => k.toUpperCase().endsWith('.' + name.toUpperCase()));
+  return key ? props[key] : undefined;
+}
+function splitHouseNumber(text){
+  const m = text.trim().match(/^(\d+)[A-Za-z]?\s*[\/,]?\s+(.*)$/);
+  return m ? { houseNumber:m[1], streetSuburb:m[2].trim() } : { houseNumber:null, streetSuburb:text.trim() };
+}
+function addressWhereClause(query){
+  const { houseNumber, streetSuburb } = splitHouseNumber(query);
+  const cleaned = streetSuburb.toUpperCase().replace(/'/g,"''");
+  const clauses = [`${addrField('ROADSUBURB')} LIKE '%${cleaned}%'`];
+  if(houseNumber) clauses.push(`${addrField('HOUSENUMBERFIRST')} = ${houseNumber}`);
+  return clauses.join(' AND ');
+}
+const ADDR_OUT_FIELDS = ['ROADSUBURB','HOUSENUMBERFIRST','ROADNAME','SUBURBNAME'].map(addrField).join(',');
+
+async function geocodeAddress(input){
+  const params = new URLSearchParams({ f:'geojson', where: addressWhereClause(input), outFields: ADDR_OUT_FIELDS, returnGeometry:'true', outSR:'4326', resultRecordCount:'5' });
+  const gj = await arcgisFetchJSON(withProxy(`${ADDRESS_SEARCH_URL}/10/query?${params.toString()}`));
+  const feats = gj.features || [];
+  if(feats.length === 0) throw new Error(`No address found matching "${input}".`);
+  const matchedAddress = [pickField(feats[0].properties,'HOUSENUMBERFIRST'), pickField(feats[0].properties,'ROADSUBURB')].filter(Boolean).join(' ');
+  return { point: feats[0].geometry, matchedAddress };
+}
+
+async function fetchLotContainingPoint(pointGeom){
+  const [lon, lat] = pointGeom.type === 'MultiPoint' ? pointGeom.coordinates[0] : pointGeom.coordinates;
+  const params = new URLSearchParams({ f:'geojson', geometry:`${lon},${lat}`, geometryType:'esriGeometryPoint', inSR:'4326', spatialRel:'esriSpatialRelIntersects', outFields:'*', returnGeometry:'true', outSR:'4326', resultRecordCount:'1' });
+  const gj = await arcgisFetchJSON(withProxy(`${CADASTRE_URL}/${CADASTRE_LOT_ID}/query?${params.toString()}`));
+  const feats = gj.features || [];
+  if(feats.length === 0) throw new Error('Found the address, but no cadastral lot contains that point.');
+  const props = feats[0].properties;
+  const lot = props.lotnumber, section = props.sectionnumber, plan = props.plannumber || props.planlabel;
+  const label = [lot, section ? ('Sec '+section) : null, plan].filter(Boolean).join('/') || props.planlabel || 'Lot';
+  return { geometry: feats[0].geometry, label };
+}
+
+document.getElementById('runSearch').addEventListener('click', async ()=>{
+  const btn = document.getElementById('runSearch');
+  const statusEl = document.getElementById('siteStatus');
+  const query = document.getElementById('addressLotInput').value.trim();
+  if(!query){ statusEl.innerHTML = '<span class="err">Type an address or Lot/DP first.</span>'; return; }
+  btn.disabled = true; const original = btn.textContent; btn.textContent = 'Searching…';
+  statusEl.textContent = '';
+  try{
+    let geom, label;
+    if(looksLikeLotDP(query)){
+      geom = await fetchLotByPlanLabel(query);
+      label = query;
+    }else{
+      const geocoded = await geocodeAddress(query);
+      const lot = await fetchLotContainingPoint({ type:'Point', coordinates:[geocoded.point.coordinates[0], geocoded.point.coordinates[1]] });
+      geom = lot.geometry;
+      label = geocoded.matchedAddress || query;
+    }
+    loadGeometry(geom, label);
+  }catch(err){
+    statusEl.innerHTML = `<span class="err">${escHtml(err.message)}</span>`;
+  }finally{
+    btn.disabled = false; btn.textContent = original;
+  }
+});
+
+/* =========================================================
+   Select site by clicking a lot — same pattern as GroundPatch's
+   "select a lot" mode (point-in-lot lookup via Cadastre, confirmed
+   before it becomes the site).
+========================================================= */
+let selectLotActive = false;
+let selectLotPreviewLayer = null;
+function setSelectLotActive(on){
+  selectLotActive = on;
+  document.getElementById('toggleSelectLot').classList.toggle('on', on);
+  document.getElementById('selectLotBanner').classList.toggle('show', on);
+  if(!on && selectLotPreviewLayer){ map.removeLayer(selectLotPreviewLayer); selectLotPreviewLayer = null; }
+}
+document.getElementById('toggleSelectLot').addEventListener('click', ()=> setSelectLotActive(!selectLotActive));
+
+map.on('click', async e=>{
+  if(!selectLotActive) return;
+  const statusEl = document.getElementById('siteStatus');
+  statusEl.textContent = 'Finding the lot under that point…';
+  try{
+    const result = await fetchLotContainingPoint({ type:'Point', coordinates:[e.latlng.lng, e.latlng.lat] });
+    if(selectLotPreviewLayer) map.removeLayer(selectLotPreviewLayer);
+    selectLotPreviewLayer = L.geoJSON(result.geometry, { style:{ color:'#FFAA00', weight:2.5, fillColor:'#FFAA00', fillOpacity:0.15 } }).addTo(map);
+    const popup = L.popup({ maxWidth:240 }).setLatLng(e.latlng)
+      .setContent(`<div style="font-weight:700;margin-bottom:6px;">Lot ${escHtml(result.label)}</div><button type="button" id="confirmLotBtn" style="width:100%;padding:7px 10px;background:#344E41;color:#fff;border:none;border-radius:6px;cursor:pointer;">Use as site</button>`)
+      .openOn(map);
+    document.getElementById('confirmLotBtn').addEventListener('click', ()=>{
+      loadGeometry(result.geometry, 'Lot ' + result.label);
+      map.closePopup();
+    });
+    statusEl.textContent = '';
+  }catch(err){
+    statusEl.innerHTML = `<span class="err">${escHtml(err.message)}</span>`;
+  }
+});
+
+/* =========================================================
+   Search buffer — recomputes searchGeom (what gets passed to every
+   EPI intersects query) without touching boundaryGeom (what gets
+   drawn as the site outline on the figure itself).
+========================================================= */
+document.getElementById('applyBuffer').addEventListener('click', ()=>{
+  if(!boundaryGeom) return;
+  const metres = Math.max(0, Number(document.getElementById('bufferInput').value) || 0);
+  bufferMetres = metres;
+  if(bufferLayer){ map.removeLayer(bufferLayer); bufferLayer = null; }
+  if(metres > 0){
+    const buffered = turf.buffer(turf.feature(boundaryGeom), metres/1000, { units:'kilometers', steps:32 });
+    searchGeom = buffered.geometry;
+    bufferLayer = L.geoJSON(searchGeom, { style:{ color:'#000', weight:1.5, dashArray:'5,4', fill:false } }).addTo(map);
+  }else{
+    searchGeom = boundaryGeom;
+  }
+  document.getElementById('discoveryStatus').innerHTML = '<span class="ok">Buffer updated — run the layer search again to pick up the new area.</span>';
+});
+
+/* =========================================================
+   EPI layer discovery — enumerates the service's own current layer
+   catalogue (not a hardcoded list, so it stays correct as NSW adds or
+   renames planning layers) then runs a lightweight count-only
+   intersects query per layer to find what's actually at this site.
+========================================================= */
+let layerRows = []; // { id, name, count, onMap, inKey }
+let legendCache = null; // layerId -> [{label, imageData, contentType}], fetched once per discovery run
+
+async function fetchEpiLayerCatalogue(){
+  const json = await arcgisFetchJSON(withProxy(`${EPI_URL}/layers?f=json`));
+  return (json.layers || []).filter(l => !l.subLayerIds || l.subLayerIds.length === 0);
+}
+
+async function fetchEpiLegend(){
+  const json = await arcgisFetchJSON(withProxy(`${EPI_URL}/legend?f=json`));
+  const map = new Map();
+  (json.layers || []).forEach(l => map.set(l.layerId, l.legend || []));
+  return map;
+}
+
+async function countIntersects(layerId, geom){
+  const params = new URLSearchParams({
+    f:'json', where:'1=1', geometry: JSON.stringify(toEsriRings(geom)),
+    geometryType:'esriGeometryPolygon', inSR:'4326', spatialRel:'esriSpatialRelIntersects',
+    returnCountOnly:'true'
+  });
+  const json = await arcgisPostJSON(`${EPI_URL}/${layerId}/query`, params);
+  return json.count || 0;
+}
+
+// A small concurrency pool rather than one request at a time (too slow
+// for ~25-30 layers) or all at once (impolite to a shared government
+// server and the shared CORS proxy both) — a modest cap of 5 in flight
+// balances speed against being a reasonable citizen of shared infra.
+async function runPool(items, limit, worker){
+  const results = new Array(items.length);
+  let next = 0;
+  async function lane(){
+    while(next < items.length){
+      const i = next++;
+      results[i] = await worker(items[i], i);
+    }
+  }
+  await Promise.all(Array.from({length: Math.min(limit, items.length)}, lane));
+  return results;
+}
+
+document.getElementById('runDiscovery').addEventListener('click', async ()=>{
+  if(!searchGeom) return;
+  const btn = document.getElementById('runDiscovery');
+  const statusEl = document.getElementById('discoveryStatus');
+  btn.disabled = true;
+  statusEl.textContent = 'Fetching the EPI layer catalogue…';
+  try{
+    const [catalogue, legend] = await Promise.all([fetchEpiLayerCatalogue(), fetchEpiLegend()]);
+    legendCache = legend;
+    let done = 0;
+    const counted = await runPool(catalogue, 5, async lyr=>{
+      let count = 0;
+      try{ count = await countIntersects(lyr.id, searchGeom); }
+      catch(err){ console.warn(`Layer ${lyr.name} (${lyr.id}) count query failed:`, err); }
+      done++;
+      statusEl.textContent = `Checking layer ${done}/${catalogue.length}…`;
+      return { id: lyr.id, name: lyr.name, count };
+    });
+    layerRows = counted
+      .sort((a,b)=> (b.count>0) - (a.count>0) || a.name.localeCompare(b.name))
+      .map(r => ({ ...r, onMap: r.count > 0, inKey: r.count > 0 }));
+    renderLayerList();
+    const foundCount = layerRows.filter(r=>r.count>0).length;
+    statusEl.innerHTML = `<span class="ok">${foundCount} of ${layerRows.length} layer(s) have data at this site.</span>`;
+    document.getElementById('layersSection').classList.remove('disabled');
+    document.getElementById('figureSection').classList.remove('disabled');
+  }catch(err){
+    statusEl.innerHTML = `<span class="err">${escHtml(err.message)}</span>`;
+  }finally{
+    btn.disabled = false;
+  }
+});
+
+function renderLayerList(){
+  const el = document.getElementById('layerList');
+  const found = layerRows.filter(r=>r.count>0);
+  const empty = layerRows.filter(r=>r.count===0);
+  const rowHtml = r => `
+    <div class="layer-row${r.count===0?' empty-row':''}" data-id="${r.id}">
+      <span class="lr-name" title="${escHtml(r.name)}">${escHtml(r.name)}</span>
+      <span class="lr-count">${r.count}</span>
+      <label class="chk"><input type="checkbox" data-role="onMap" ${r.onMap?'checked':''}></label>
+      <label class="chk"><input type="checkbox" data-role="inKey" ${r.inKey?'checked':''}></label>
+    </div>`;
+  let html = '';
+  if(found.length) html += `<div class="layer-group-head">Found at this site</div>` + found.map(rowHtml).join('');
+  if(empty.length) html += `<div class="layer-group-head">No data here</div>` + empty.map(rowHtml).join('');
+  el.innerHTML = html;
+  el.querySelectorAll('.layer-row').forEach(row=>{
+    const id = Number(row.dataset.id);
+    row.querySelector('[data-role=onMap]').addEventListener('change', e=>{
+      layerRows.find(r=>r.id===id).onMap = e.target.checked;
+    });
+    row.querySelector('[data-role=inKey]').addEventListener('change', e=>{
+      layerRows.find(r=>r.id===id).inKey = e.target.checked;
+    });
+  });
+}
+
+/* =========================================================
+   Figure settings
+========================================================= */
+let showCadastre = true, showBasemap = false, showBoundary = true;
+document.getElementById('toggleCadastre').addEventListener('click', e=>{ showCadastre = !showCadastre; e.target.classList.toggle('on', showCadastre); });
+document.getElementById('toggleBasemap').addEventListener('click', e=>{ showBasemap = !showBasemap; e.target.classList.toggle('on', showBasemap); });
+document.getElementById('toggleBoundary').addEventListener('click', e=>{ showBoundary = !showBoundary; e.target.classList.toggle('on', showBoundary); });
+
+document.getElementById('scaleSelect').addEventListener('change', e=>{
+  document.getElementById('customScaleInput').style.display = e.target.value === 'custom' ? '' : 'none';
+});
+function currentScale(){
+  const sel = document.getElementById('scaleSelect').value;
+  if(sel === 'custom') return Math.max(100, Number(document.getElementById('customScaleInput').value) || 2000);
+  return Number(sel);
+}
+
+/* =========================================================
+   Figure composer — builds the final PNG as a canvas composite of
+   several ArcGIS "export" images (each already rendered server-side
+   with NSW's own official symbology) plus hand-drawn vector overlays
+   for the site boundary/buffer, title, scale bar, north arrow and
+   legend. This avoids re-implementing every planning layer's renderer
+   client-side, and keeps the figure visually identical to the
+   Spatial Viewer itself.
+
+   Standard Web Mercator (EPSG:3857) math throughout - this part has
+   no dependency on any NSW-specific service and is not a guess.
+========================================================= */
+const EARTH_R = 6378137;
+const DPI = 96; // the standard on-screen/print convention most web GIS tools use for "map scale" exports
+function lonLatToMerc(lon, lat){
+  const x = EARTH_R * (lon * Math.PI/180);
+  const y = EARTH_R * Math.log(Math.tan(Math.PI/4 + (lat*Math.PI/180)/2));
+  return [x, y];
+}
+function niceScaleBarMetres(targetM){
+  const mag = Math.pow(10, Math.floor(Math.log10(targetM)));
+  const residual = targetM / mag;
+  const nice = residual < 1.5 ? 1 : residual < 3.5 ? 2 : residual < 7.5 ? 5 : 10;
+  return nice * mag;
+}
+
+const CANVAS_W = 1600, CANVAS_H = 1100, TITLE_H = 64, FOOTER_H = 36, LEGEND_W = 300;
+const MAP_W = CANVAS_W - LEGEND_W, MAP_H = CANVAS_H - TITLE_H - FOOTER_H;
+
+async function loadImage(url){
+  return new Promise((resolve, reject)=>{
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = ()=> resolve(img);
+    img.onerror = ()=> reject(new Error('image failed to load'));
+    img.src = url;
+  });
+}
+
+async function composeFigure(){
+  if(!boundaryGeom) return;
+  const statusEl = document.getElementById('exportStatus');
+  statusEl.textContent = 'Rendering…';
+
+  const centroid = turf.centroid(turf.feature(boundaryGeom)).geometry.coordinates;
+  const [cx, cy] = lonLatToMerc(centroid[0], centroid[1]);
+  const scale = currentScale();
+  const metresPerPixel = scale * 0.0254 / DPI;
+  const mapWidthM = metresPerPixel * MAP_W, mapHeightM = metresPerPixel * MAP_H;
+  const bbox = { xmin: cx - mapWidthM/2, ymin: cy - mapHeightM/2, xmax: cx + mapWidthM/2, ymax: cy + mapHeightM/2 };
+  const bboxStr = `${bbox.xmin},${bbox.ymin},${bbox.xmax},${bbox.ymax}`;
+
+  const canvas = document.getElementById('figureCanvas');
+  canvas.width = CANVAS_W; canvas.height = CANVAS_H;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#FFFFFF'; ctx.fillRect(0,0,CANVAS_W,CANVAS_H);
+
+  // Title
+  ctx.fillStyle = '#1A1C1A';
+  ctx.font = '600 24px Montserrat, sans-serif';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(document.getElementById('figureTitleInput').value || 'Untitled figure', 24, TITLE_H/2);
+  ctx.strokeStyle = '#E6E1DD'; ctx.beginPath(); ctx.moveTo(0,TITLE_H); ctx.lineTo(CANVAS_W,TITLE_H); ctx.stroke();
+
+  // Map area background (in case an image fails to load, this is still a clean panel, not transparent-checkerboard)
+  ctx.fillStyle = '#EDEAE4';
+  ctx.fillRect(0, TITLE_H, MAP_W, MAP_H);
+
+  async function drawExportLayer(url, opts){
+    try{
+      const img = await loadImage(withProxy(url));
+      ctx.drawImage(img, 0, TITLE_H, MAP_W, MAP_H);
+    }catch(err){
+      console.warn('Figure layer failed to load, skipping it:', url, err);
+      if(opts && opts.warnLabel) warnings.push(opts.warnLabel + ' could not be loaded and was left off the figure.');
+    }
+  }
+  const warnings = [];
+
+  if(showBasemap){
+    await drawExportLayer(`${BASEMAP_URL}/export?bbox=${bboxStr}&bboxSR=3857&imageSR=3857&size=${MAP_W},${MAP_H}&dpi=${DPI}&format=png32&transparent=false&f=image`, { warnLabel:'Base map' });
+  }
+  if(showCadastre){
+    await drawExportLayer(`${CADASTRE_URL}/export?bbox=${bboxStr}&bboxSR=3857&imageSR=3857&size=${MAP_W},${MAP_H}&dpi=${DPI}&layers=show:${CADASTRE_LOT_ID}&format=png32&transparent=true&f=image`, { warnLabel:'Cadastre' });
+  }
+  const mapLayerIds = layerRows.filter(r=>r.onMap).map(r=>r.id);
+  if(mapLayerIds.length){
+    await drawExportLayer(`${EPI_URL}/export?bbox=${bboxStr}&bboxSR=3857&imageSR=3857&size=${MAP_W},${MAP_H}&dpi=${DPI}&layers=show:${mapLayerIds.join(',')}&format=png32&transparent=true&f=image`, { warnLabel:'Planning layers' });
+  }
+
+  // Vector overlays: project each lon/lat vertex the same way the bbox
+  // itself was computed, so everything lines up with the export images.
+  function projectToCanvas(lon, lat){
+    const [mx, my] = lonLatToMerc(lon, lat);
+    return [ (mx - bbox.xmin) / metresPerPixel, TITLE_H + MAP_H - (my - bbox.ymin) / metresPerPixel ];
+  }
+  function drawPolygonOutline(geom, strokeStyle, dash){
+    const polys = geom.type === 'Polygon' ? [geom.coordinates] : geom.coordinates;
+    ctx.save();
+    ctx.strokeStyle = strokeStyle; ctx.lineWidth = 2.5;
+    if(dash) ctx.setLineDash(dash);
+    polys.forEach(poly => poly.forEach(ring=>{
+      ctx.beginPath();
+      ring.forEach(([lon,lat], i)=>{
+        const [x,y] = projectToCanvas(lon,lat);
+        i===0 ? ctx.moveTo(x,y) : ctx.lineTo(x,y);
+      });
+      ctx.closePath(); ctx.stroke();
+    }));
+    ctx.restore();
+  }
+  if(showBoundary) drawPolygonOutline(boundaryGeom, '#E81717', null);
+  if(bufferMetres > 0) drawPolygonOutline(searchGeom, '#1A1C1A', [6,4]);
+
+  // North arrow (always true-up: Web Mercator has no rotation applied)
+  const naX = MAP_W - 50, naY = TITLE_H + 50;
+  ctx.save();
+  ctx.fillStyle = '#1A1C1A';
+  ctx.beginPath(); ctx.moveTo(naX, naY-22); ctx.lineTo(naX-10, naY+14); ctx.lineTo(naX, naY+6); ctx.lineTo(naX+10, naY+14); ctx.closePath(); ctx.fill();
+  ctx.font = '700 13px Montserrat, sans-serif'; ctx.textAlign = 'center';
+  ctx.fillText('N', naX, naY+32);
+  ctx.restore();
+
+  // Scale bar + text scale, bottom-left of the map area
+  const targetBarM = niceScaleBarMetres(metresPerPixel * 180);
+  const barPx = targetBarM / metresPerPixel;
+  const barX = 24, barY = TITLE_H + MAP_H - 34;
+  ctx.save();
+  ctx.strokeStyle = '#1A1C1A'; ctx.fillStyle = '#1A1C1A'; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(barX,barY); ctx.lineTo(barX+barPx,barY); ctx.moveTo(barX,barY-6); ctx.lineTo(barX,barY+6); ctx.moveTo(barX+barPx,barY-6); ctx.lineTo(barX+barPx,barY+6); ctx.stroke();
+  ctx.font = '500 11px Montserrat, sans-serif'; ctx.textAlign = 'center';
+  ctx.fillText(targetBarM >= 1000 ? `${targetBarM/1000} km` : `${targetBarM} m`, barX+barPx/2, barY-10);
+  ctx.textAlign = 'left';
+  ctx.font = '600 11px Montserrat, sans-serif';
+  ctx.fillText(`1:${scale.toLocaleString()}`, barX, barY+22);
+  ctx.restore();
+
+  // Footer source line - mirrors the caption convention already used in
+  // the planners' Word reports ("Source: NSW ePlanning Spatial Viewer").
+  ctx.fillStyle = '#5A5F5B'; ctx.font = '400 11px Montserrat, sans-serif'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+  ctx.fillText('Source: NSW ePlanning Spatial Viewer (EPI Primary Planning Layers)' + (showCadastre ? '; NSW Cadastre' : ''), 24, CANVAS_H - FOOTER_H/2);
+
+  // Legend panel
+  const lx = MAP_W, ly0 = TITLE_H;
+  ctx.fillStyle = '#F4F0EE'; ctx.fillRect(lx, 0, LEGEND_W, CANVAS_H);
+  ctx.strokeStyle = '#E6E1DD'; ctx.beginPath(); ctx.moveTo(lx,0); ctx.lineTo(lx,CANVAS_H); ctx.stroke();
+  ctx.fillStyle = '#5A5F5B'; ctx.font = '700 11px Montserrat, sans-serif'; ctx.textAlign='left'; ctx.textBaseline='alphabetic';
+  let ly = ly0 + 28;
+  ctx.fillText('LEGEND', lx+20, ly); ly += 20;
+
+  if(showBoundary){
+    ctx.strokeStyle = '#E81717'; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.rect(lx+20, ly, 18, 12); ctx.stroke();
+    ctx.fillStyle = '#1A1C1A'; ctx.font = '400 12px Montserrat, sans-serif'; ctx.fillText('Site boundary', lx+46, ly+10); ly += 26;
+  }
+  if(bufferMetres > 0){
+    ctx.strokeStyle = '#1A1C1A'; ctx.setLineDash([4,3]); ctx.lineWidth = 2; ctx.beginPath(); ctx.rect(lx+20, ly, 18, 12); ctx.stroke(); ctx.setLineDash([]);
+    ctx.fillStyle = '#1A1C1A'; ctx.font = '400 12px Montserrat, sans-serif'; ctx.fillText(`Search buffer (${bufferMetres}m)`, lx+46, ly+10); ly += 26;
+  }
+
+  const keyLayers = layerRows.filter(r=>r.inKey);
+  for(const r of keyLayers){
+    const entries = (legendCache && legendCache.get(r.id)) || [];
+    if(!entries.length){
+      ctx.fillStyle = '#1A1C1A'; ctx.font = '600 12px Montserrat, sans-serif'; ctx.fillText(r.name, lx+20, ly); ly += 22;
+      continue;
+    }
+    ctx.fillStyle = '#1A1C1A'; ctx.font = '600 12px Montserrat, sans-serif'; ctx.fillText(r.name, lx+20, ly); ly += 18;
+    for(const entry of entries){
+      if(ly > CANVAS_H - FOOTER_H - 20) break; // out of room - rest silently omitted rather than overflowing the canvas
+      try{
+        const img = await loadImage(`data:${entry.contentType};base64,${entry.imageData}`);
+        ctx.drawImage(img, lx+24, ly-12, 20, 20);
+      }catch(e){ /* swatch image itself malformed - just skip the icon, still show the label */ }
+      ctx.fillStyle = '#1A1C1A'; ctx.font = '400 11.5px Montserrat, sans-serif';
+      ctx.fillText(entry.label || '(no label)', lx+50, ly);
+      ly += 22;
+    }
+    ly += 6;
+  }
+
+  statusEl.innerHTML = warnings.length
+    ? `<span class="err">${warnings.map(escHtml).join(' ')}</span>`
+    : '<span class="ok">Figure ready.</span>';
+}
+
+document.getElementById('composeFigureBtn').addEventListener('click', async ()=>{
+  document.getElementById('mapStage').style.display = 'none';
+  document.getElementById('figureStage').classList.add('show');
+  await composeFigure();
+});
+document.getElementById('backToEditBtn').addEventListener('click', ()=>{
+  document.getElementById('figureStage').classList.remove('show');
+  document.getElementById('mapStage').style.display = '';
+});
+document.getElementById('downloadPngBtn').addEventListener('click', ()=>{
+  const canvas = document.getElementById('figureCanvas');
+  const statusEl = document.getElementById('exportStatus');
+  try{
+    canvas.toBlob(blob=>{
+      if(!blob){ statusEl.innerHTML = '<span class="err">Could not export - the canvas came back empty.</span>'; return; }
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = (document.getElementById('figureTitleInput').value || 'planning-figure').replace(/[^a-z0-9]+/gi,'_').toLowerCase() + '.png';
+      a.click();
+      URL.revokeObjectURL(a.href);
+    }, 'image/png');
+  }catch(err){
+    // A tainted canvas (one of the export images came back without
+    // CORS headers even through the proxy) throws here rather than
+    // failing silently - surfaced plainly rather than a dead button.
+    statusEl.innerHTML = `<span class="err">Could not export as PNG (${escHtml(err.message)}) - one of the map images likely didn't come through the CORS proxy cleanly. As a fallback, take a screenshot of the figure above.</span>`;
+  }
+});
+</script>
+</body>
+</html>
