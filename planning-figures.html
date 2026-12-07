@@ -59,7 +59,6 @@
   button.secondary:hover{ border-color:var(--moss); color:var(--moss); }
   button.secondary.on{ background:var(--moss-soft); border-color:var(--moss); color:var(--moss); }
   button.textbtn{ background:none; border:none; color:var(--moss); font-size:12px; padding:4px 0; text-decoration:underline; text-underline-offset:2px; }
-  button.icon-x{ background:none; border:none; color:var(--ink-faint); font-size:16px; line-height:1; padding:2px 6px; cursor:pointer; }
 
   .ok{ color:var(--moss); } .err{ color:var(--red); }
   .status-line{ font-size:12px; margin-top:8px; line-height:1.5; }
@@ -79,14 +78,29 @@
 
   #mainArea{ flex:1; position:relative; min-width:0; }
   #mapStage, #figureStage{ position:absolute; inset:0; }
-  #figureStage{ display:none; background:#DADFD9; overflow:auto; }
-  #figureStage.show{ display:flex; flex-direction:column; align-items:center; padding:24px; }
+  #figureStage{ display:none; flex-direction:column; background:var(--panel); }
+  #figureStage.show{ display:flex; }
   #map{ width:100%; height:100%; }
 
-  #figureToolbar{ display:flex; gap:10px; margin-bottom:16px; }
-  #figureToolbar button{ padding:9px 18px; font-size:12.5px; }
-  #figureCanvasWrap{ background:#fff; box-shadow:var(--shadow-md); }
-  #figureCanvas{ display:block; max-width:100%; height:auto; }
+  #figureToolbar{
+    flex:none; display:flex; align-items:center; gap:14px; padding:10px 18px;
+    border-bottom:1px solid var(--line); background:var(--panel);
+  }
+  #figureToolbar button{ padding:8px 16px; font-size:12.5px; width:auto; flex:none; }
+  #figureToolbar input[type=text]{ flex:1; min-width:120px; }
+  #liveScaleReadout{ font-family:'IBM Plex Mono', monospace; font-size:12.5px; font-weight:600; color:var(--ink); white-space:nowrap; }
+  #figureToolbar label.lockLabel{ display:flex; align-items:center; gap:5px; font-size:12px; color:var(--ink-soft); white-space:nowrap; flex:none; }
+
+  #figureBody{ flex:1; display:flex; min-height:0; }
+  #figureMap{ flex:1; min-width:0; }
+  #figureSidePanel{ width:300px; min-width:300px; border-left:1px solid var(--line); background:var(--paper); overflow-y:auto; padding:18px 20px; }
+  #figureSidePanel h3{ font-size:10.5px; font-weight:700; letter-spacing:.06em; text-transform:uppercase; color:var(--ink-soft); margin:0 0 8px; }
+  #figureSidePanel .fp-section{ margin-bottom:20px; }
+  #figureSidePanel label.ctx-toggle{ display:flex; align-items:center; gap:7px; font-size:12.5px; padding:5px 0; cursor:pointer; }
+  .legend-row{ display:flex; align-items:center; gap:8px; padding:3px 0; font-size:11.5px; }
+  .legend-row img{ width:18px; height:18px; flex:none; object-fit:contain; }
+  .legend-layer-name{ font-size:11.5px; font-weight:700; margin:10px 0 2px; }
+  .legend-layer-name:first-child{ margin-top:0; }
 
   .leaflet-popup-content{ font-family:var(--sans); font-size:12.5px; }
   .lot-label-tooltip{ background:none; border:none; box-shadow:none; font-weight:700; font-size:11px; color:#1A1C1A; text-shadow:0 0 3px #fff, 0 0 3px #fff, 0 0 3px #fff; }
@@ -149,19 +163,19 @@
 
     <section id="layersSection" class="disabled">
       <h2>4. Choose layers</h2>
-      <p class="note">"Map" draws the layer; "Key" adds it to the figure's legend &mdash; independent, so you can show a layer for context without cluttering the key, or vice versa.</p>
+      <p class="note">"Map" draws the layer; "Key" adds it to the figure's legend &mdash; independent, so you can show a layer for context without cluttering the key, or vice versa. The key only lists the specific categories actually present at this site (e.g. just the one FSR band that applies here), not the layer's whole statewide legend.</p>
       <div class="col-heads"><span class="lr-name">Layer</span><span class="chk-head">Map</span><span class="chk-head">Key</span></div>
       <div class="layer-table" id="layerList"></div>
     </section>
 
     <section id="figureSection" class="disabled">
-      <h2>5. Figure settings</h2>
+      <h2>5. Compose</h2>
       <div class="field">
         <label class="field-label" for="figureTitleInput">Title</label>
         <input type="text" id="figureTitleInput" placeholder="e.g. Figure 3. Land Zoning Map">
       </div>
       <div class="field">
-        <label class="field-label" for="scaleSelect">Scale</label>
+        <label class="field-label" for="scaleSelect">Starting scale (adjust by zooming once composed)</label>
         <div class="row">
           <select id="scaleSelect">
             <option value="500">1:500</option>
@@ -177,15 +191,7 @@
           <input type="number" id="customScaleInput" placeholder="e.g. 3000" style="display:none;flex:none;width:100px;">
         </div>
       </div>
-      <div class="field">
-        <label class="field-label">Context layers</label>
-        <div class="row" style="gap:6px;">
-          <button class="secondary on" id="toggleCadastre" style="font-size:11px;padding:7px 8px;">Cadastre</button>
-          <button class="secondary" id="toggleBasemap" style="font-size:11px;padding:7px 8px;" title="Unverified NSW base-map service &mdash; check it loads before relying on it">Base map&nbsp;&#9888;</button>
-          <button class="secondary on" id="toggleBoundary" style="font-size:11px;padding:7px 8px;">Site outline</button>
-        </div>
-      </div>
-      <button class="primary" id="composeFigureBtn" style="margin-top:6px;">Compose figure</button>
+      <button class="primary" id="composeFigureBtn">Compose figure</button>
     </section>
 
   </div>
@@ -198,13 +204,41 @@
   </div>
   <div id="figureStage">
     <div id="figureToolbar">
-      <button class="secondary" id="backToEditBtn" style="width:auto;">&larr; Back to editing</button>
-      <button class="primary" id="downloadPngBtn" style="width:auto;">&#8681; Download PNG</button>
+      <button class="secondary" id="backToEditBtn">&larr; Back to editing</button>
+      <input type="text" id="figureTitleInputLive" placeholder="Figure title">
+      <label class="lockLabel"><input type="checkbox" id="lockScaleToggle"> Lock scale</label>
+      <span id="liveScaleReadout">1:1,500</span>
+      <button class="primary" id="downloadPngBtn">&#8681; Download PNG</button>
     </div>
-    <div id="figureCanvasWrap"><canvas id="figureCanvas"></canvas></div>
-    <div class="status-line" id="exportStatus" style="margin-top:10px;"></div>
+    <div id="figureBody">
+      <div id="figureMap"></div>
+      <div id="figureSidePanel">
+        <div class="fp-section">
+          <h3>Basemap</h3>
+          <select id="figureBasemapSelect">
+            <option value="none" selected>None</option>
+            <option value="imagery">Satellite imagery</option>
+            <option value="topo">Topographic</option>
+            <option value="nswbase">NSW base map (roads &amp; labels) &#9888;</option>
+          </select>
+        </div>
+        <div class="fp-section">
+          <h3>Context layers</h3>
+          <label class="ctx-toggle"><input type="checkbox" id="figCadastreToggle" checked> Cadastre (lot boundaries)</label>
+          <label class="ctx-toggle"><input type="checkbox" id="figBoundaryToggle" checked> Site boundary</label>
+          <label class="ctx-toggle" id="figBufferToggleRow" style="display:none;"><input type="checkbox" id="figBufferToggle" checked> Search buffer</label>
+        </div>
+        <div class="fp-section">
+          <h3>Key</h3>
+          <div id="figureLegendList" style="font-size:11.5px;color:var(--ink-faint);">Nothing selected for the key yet.</div>
+        </div>
+      </div>
+    </div>
+    <div class="status-line" id="exportStatus" style="padding:6px 18px;"></div>
   </div>
 </div>
+
+<canvas id="exportCanvas" style="display:none;"></canvas>
 
 <script>
 /* =========================================================
@@ -278,6 +312,7 @@ function toEsriRings(geom){
   return { rings, spatialReference:{ wkid:4326 } };
 }
 function escHtml(s){ return String(s==null?'':s).replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+function debounce(fn, ms){ let t; return (...a)=>{ clearTimeout(t); t=setTimeout(()=>fn(...a), ms); }; }
 
 /* =========================================================
    Map + site state
@@ -321,6 +356,8 @@ function loadGeometry(geom, label){
   document.getElementById('discoveryStatus').textContent = '';
   document.getElementById('layerList').innerHTML = '';
   layerRows = [];
+  layerDetailCache.clear();
+  presentLegendCache.clear();
 }
 
 /* =========================================================
@@ -548,7 +585,9 @@ document.getElementById('applyBuffer').addEventListener('click', ()=>{
    intersects query per layer to find what's actually at this site.
 ========================================================= */
 let layerRows = []; // { id, name, count, onMap, inKey }
-let legendCache = null; // layerId -> [{label, imageData, contentType}], fetched once per discovery run
+let legendCache = null;             // layerId -> full /legend entries (unfiltered), fetched once per discovery run
+let layerDetailCache = new Map();   // layerId -> renderer detail json, fetched lazily per layer
+let presentLegendCache = new Map(); // layerId -> { entries, filtered }, the actually-present subset of the legend
 
 async function fetchEpiLayerCatalogue(){
   const json = await arcgisFetchJSON(withProxy(`${EPI_URL}/layers?f=json`));
@@ -557,9 +596,9 @@ async function fetchEpiLayerCatalogue(){
 
 async function fetchEpiLegend(){
   const json = await arcgisFetchJSON(withProxy(`${EPI_URL}/legend?f=json`));
-  const map = new Map();
-  (json.layers || []).forEach(l => map.set(l.layerId, l.legend || []));
-  return map;
+  const m = new Map();
+  (json.layers || []).forEach(l => m.set(l.layerId, l.legend || []));
+  return m;
 }
 
 async function countIntersects(layerId, geom){
@@ -595,6 +634,8 @@ document.getElementById('runDiscovery').addEventListener('click', async ()=>{
   const statusEl = document.getElementById('discoveryStatus');
   btn.disabled = true;
   statusEl.textContent = 'Fetching the EPI layer catalogue…';
+  layerDetailCache.clear();
+  presentLegendCache.clear();
   try{
     const [catalogue, legend] = await Promise.all([fetchEpiLayerCatalogue(), fetchEpiLegend()]);
     legendCache = legend;
@@ -649,36 +690,97 @@ function renderLayerList(){
 }
 
 /* =========================================================
-   Figure settings
+   Legend filtering — a layer's /legend endpoint lists EVERY category
+   that renderer can ever draw (e.g. every Floor Space Ratio band that
+   exists anywhere in NSW), not just what's at this site. This matches
+   the renderer's own classification (unique-value or class-breaks)
+   against the distinct attribute value(s) actually returned for
+   searchGeom, and keeps only the legend entries whose category is
+   genuinely present. Falls back to the full legend (clearly flagged)
+   if the renderer isn't one of those two recognised shapes.
 ========================================================= */
-let showCadastre = true, showBasemap = false, showBoundary = true;
-document.getElementById('toggleCadastre').addEventListener('click', e=>{ showCadastre = !showCadastre; e.target.classList.toggle('on', showCadastre); });
-document.getElementById('toggleBasemap').addEventListener('click', e=>{ showBasemap = !showBasemap; e.target.classList.toggle('on', showBasemap); });
-document.getElementById('toggleBoundary').addEventListener('click', e=>{ showBoundary = !showBoundary; e.target.classList.toggle('on', showBoundary); });
+async function fetchLayerDetail(id){
+  if(layerDetailCache.has(id)) return layerDetailCache.get(id);
+  const json = await arcgisFetchJSON(withProxy(`${EPI_URL}/${id}?f=json`));
+  layerDetailCache.set(id, json);
+  return json;
+}
 
-document.getElementById('scaleSelect').addEventListener('change', e=>{
-  document.getElementById('customScaleInput').style.display = e.target.value === 'custom' ? '' : 'none';
-});
-function currentScale(){
-  const sel = document.getElementById('scaleSelect').value;
-  if(sel === 'custom') return Math.max(100, Number(document.getElementById('customScaleInput').value) || 2000);
-  return Number(sel);
+async function presentLegendFor(id){
+  if(presentLegendCache.has(id)) return presentLegendCache.get(id);
+  const fullLegend = (legendCache && legendCache.get(id)) || [];
+  let result = { entries: fullLegend, filtered:false };
+  try{
+    const detail = await fetchLayerDetail(id);
+    const renderer = detail.drawingInfo && detail.drawingInfo.renderer;
+    if(!renderer || renderer.type === 'simple'){
+      presentLegendCache.set(id, result); return result; // nothing to filter - one entry either way
+    }
+
+    if(renderer.type === 'uniqueValue'){
+      const fields = [renderer.field1, renderer.field2, renderer.field3].filter(Boolean);
+      const delim = renderer.fieldDelimiter || ', ';
+      const params = new URLSearchParams({
+        f:'json', where:'1=1', geometry: JSON.stringify(toEsriRings(searchGeom)),
+        geometryType:'esriGeometryPolygon', inSR:'4326', spatialRel:'esriSpatialRelIntersects',
+        outFields: fields.join(','), returnGeometry:'false', returnDistinctValues:'true'
+      });
+      const json = await arcgisPostJSON(`${EPI_URL}/${id}/query`, params);
+      const presentKeys = new Set((json.features||[]).map(f => fields.map(fld => f.attributes[fld]).join(delim)));
+      const infos = renderer.uniqueValueInfos || [];
+      const keepIdx = new Set();
+      infos.forEach((info,i)=>{ if(presentKeys.has(info.value)) keepIdx.add(i); });
+      if(keepIdx.size) result = { entries: fullLegend.filter((_,i)=> keepIdx.has(i)), filtered:true };
+
+    }else if(renderer.type === 'classBreaks'){
+      const field = renderer.field;
+      const params = new URLSearchParams({
+        f:'json', where:'1=1', geometry: JSON.stringify(toEsriRings(searchGeom)),
+        geometryType:'esriGeometryPolygon', inSR:'4326', spatialRel:'esriSpatialRelIntersects',
+        outFields: field, returnGeometry:'false', returnDistinctValues:'true'
+      });
+      const json = await arcgisPostJSON(`${EPI_URL}/${id}/query`, params);
+      const presentValues = (json.features||[]).map(f => Number(f.attributes[field])).filter(v=>!isNaN(v));
+      const breaks = renderer.classBreakInfos || [];
+      const keepIdx = new Set();
+      breaks.forEach((b,i)=>{
+        const lo = (i===0) ? -Infinity : breaks[i-1].classMaxValue;
+        const hi = b.classMaxValue;
+        if(presentValues.some(v => v > lo && v <= hi)) keepIdx.add(i);
+      });
+      if(keepIdx.size) result = { entries: fullLegend.filter((_,i)=> keepIdx.has(i)), filtered:true };
+    }
+  }catch(err){
+    console.warn(`Could not filter legend for layer ${id}, showing the full legend instead:`, err);
+  }
+  presentLegendCache.set(id, result);
+  return result;
 }
 
 /* =========================================================
-   Figure composer — builds the final PNG as a canvas composite of
-   several ArcGIS "export" images (each already rendered server-side
-   with NSW's own official symbology) plus hand-drawn vector overlays
-   for the site boundary/buffer, title, scale bar, north arrow and
-   legend. This avoids re-implementing every planning layer's renderer
-   client-side, and keeps the figure visually identical to the
-   Spatial Viewer itself.
+   Figure composer — a live, zoomable Leaflet map for framing (its own
+   scale bar updates natively as you zoom, matching how QGIS/ArcGIS
+   print layouts behave), plus a side panel for basemap/context-layer
+   choices and the legend. "Download PNG" then builds the final image
+   as a canvas composite of ArcGIS "export" images (each already
+   rendered server-side with NSW's own official symbology) at whatever
+   centre/scale the live map is currently showing, so the exported
+   figure matches the framing exactly.
 
-   Standard Web Mercator (EPSG:3857) math throughout - this part has
-   no dependency on any NSW-specific service and is not a guess.
+   Scale math is standard Web Mercator (EPSG:3857), the same constants
+   Leaflet itself uses internally - no NSW-specific guessing here.
 ========================================================= */
+const DPI = 96; // the standard on-screen/print convention most web GIS tools use for "map scale"
+const WEB_MERCATOR_ORIGIN_RES = 156543.03392804097; // metres/pixel at zoom 0, equator
+function metresPerPixelAt(zoom, lat){ return WEB_MERCATOR_ORIGIN_RES * Math.cos(lat*Math.PI/180) / Math.pow(2, zoom); }
+function scaleFromZoom(zoom, lat){ return metresPerPixelAt(zoom, lat) * DPI / 0.0254; }
+function zoomFromScale(scale, lat){
+  const metresPerPixel = scale * 0.0254 / DPI;
+  return Math.log2(WEB_MERCATOR_ORIGIN_RES * Math.cos(lat*Math.PI/180) / metresPerPixel);
+}
+function formatScale(s){ return '1:' + Math.max(1, Math.round(s)).toLocaleString(); }
+
 const EARTH_R = 6378137;
-const DPI = 96; // the standard on-screen/print convention most web GIS tools use for "map scale" exports
 function lonLatToMerc(lon, lat){
   const x = EARTH_R * (lon * Math.PI/180);
   const y = EARTH_R * Math.log(Math.tan(Math.PI/4 + (lat*Math.PI/180)/2));
@@ -691,6 +793,167 @@ function niceScaleBarMetres(targetM){
   return nice * mag;
 }
 
+let figureMap = null;
+let figureZoomControl = null;
+let figureBasemapTileLayer = null;
+let figureBasemapOverlay = null, figureCadastreOverlay = null, figureEpiOverlay = null;
+let figureBoundaryLayer = null, figureBufferLayer = null;
+let scaleLocked = false, lockedScale = null;
+let figureBasemapChoice = 'none';
+
+const FIGURE_TILE_BASEMAPS = {
+  imagery: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+  topo: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}',
+};
+
+function initFigureMap(){
+  if(figureMap) return;
+  figureMap = L.map('figureMap', { zoomSnap:0.25, zoomControl:true, preferCanvas:true });
+  figureZoomControl = figureMap.zoomControl;
+  L.control.scale({ metric:true, imperial:false, position:'bottomleft' }).addTo(figureMap);
+  figureMap.on('moveend', scheduleFigureOverlayRefresh);
+  figureMap.on('zoomend', ()=>{
+    scheduleFigureOverlayRefresh();
+    if(!scaleLocked) updateLiveScaleReadout();
+  });
+}
+
+function updateLiveScaleReadout(){
+  const s = scaleLocked ? lockedScale : scaleFromZoom(figureMap.getZoom(), figureMap.getCenter().lat);
+  document.getElementById('liveScaleReadout').textContent = formatScale(s);
+}
+
+function setFigureLockState(locked){
+  scaleLocked = locked;
+  if(locked){
+    lockedScale = scaleFromZoom(figureMap.getZoom(), figureMap.getCenter().lat);
+    figureMap.scrollWheelZoom.disable();
+    figureMap.doubleClickZoom.disable();
+    figureMap.touchZoom.disable();
+    figureMap.boxZoom.disable();
+    if(figureZoomControl) figureMap.removeControl(figureZoomControl);
+  }else{
+    lockedScale = null;
+    figureMap.scrollWheelZoom.enable();
+    figureMap.doubleClickZoom.enable();
+    figureMap.touchZoom.enable();
+    figureMap.boxZoom.enable();
+    if(figureZoomControl) figureZoomControl.addTo(figureMap);
+  }
+  updateLiveScaleReadout();
+}
+document.getElementById('lockScaleToggle').addEventListener('change', e=> setFigureLockState(e.target.checked));
+
+function currentBboxMerc(){
+  const b = figureMap.getBounds();
+  const [x1,y1] = lonLatToMerc(b.getWest(), b.getSouth());
+  const [x2,y2] = lonLatToMerc(b.getEast(), b.getNorth());
+  return { xmin:x1, ymin:y1, xmax:x2, ymax:y2 };
+}
+
+// Re-requests the three ArcGIS "export" overlays for the current view
+// (debounced so dragging/zooming doesn't fire a storm of image
+// requests), re-adding them bottom-to-top each time so stacking order
+// (basemap < cadastre < EPI layers) stays correct after every refresh.
+async function refreshFigureOverlays(){
+  if(!figureMap) return;
+  const size = figureMap.getSize();
+  if(size.x === 0 || size.y === 0) return;
+  const bbox = currentBboxMerc();
+  const bboxStr = `${bbox.xmin},${bbox.ymin},${bbox.xmax},${bbox.ymax}`;
+  const bounds = figureMap.getBounds();
+  const sizeStr = `${Math.round(size.x)},${Math.round(size.y)}`;
+
+  [figureBasemapOverlay, figureCadastreOverlay, figureEpiOverlay].forEach(l=>{ if(l) figureMap.removeLayer(l); });
+  figureBasemapOverlay = figureCadastreOverlay = figureEpiOverlay = null;
+
+  if(figureBasemapChoice === 'nswbase'){
+    const url = withProxy(`${BASEMAP_URL}/export?bbox=${bboxStr}&bboxSR=3857&imageSR=3857&size=${sizeStr}&dpi=${DPI}&format=png32&transparent=false&f=image`);
+    figureBasemapOverlay = L.imageOverlay(url, bounds, { opacity:1 }).addTo(figureMap);
+  }
+  if(document.getElementById('figCadastreToggle').checked){
+    const url = withProxy(`${CADASTRE_URL}/export?bbox=${bboxStr}&bboxSR=3857&imageSR=3857&size=${sizeStr}&dpi=${DPI}&layers=show:${CADASTRE_LOT_ID}&format=png32&transparent=true&f=image`);
+    figureCadastreOverlay = L.imageOverlay(url, bounds, { opacity:1 }).addTo(figureMap);
+  }
+  const mapIds = layerRows.filter(r=>r.onMap).map(r=>r.id);
+  if(mapIds.length){
+    const url = withProxy(`${EPI_URL}/export?bbox=${bboxStr}&bboxSR=3857&imageSR=3857&size=${sizeStr}&dpi=${DPI}&layers=show:${mapIds.join(',')}&format=png32&transparent=true&f=image`);
+    figureEpiOverlay = L.imageOverlay(url, bounds, { opacity:0.85 }).addTo(figureMap);
+  }
+}
+const scheduleFigureOverlayRefresh = debounce(refreshFigureOverlays, 350);
+
+function setFigureBasemap(choice){
+  figureBasemapChoice = choice;
+  if(figureBasemapTileLayer){ figureMap.removeLayer(figureBasemapTileLayer); figureBasemapTileLayer = null; }
+  if(FIGURE_TILE_BASEMAPS[choice]){
+    figureBasemapTileLayer = L.tileLayer(FIGURE_TILE_BASEMAPS[choice], { maxZoom:19 }).addTo(figureMap);
+    figureBasemapTileLayer.bringToBack();
+  }
+  scheduleFigureOverlayRefresh(); // covers the 'nswbase' export-image case, and clears it when switching away
+}
+document.getElementById('figureBasemapSelect').addEventListener('change', e=> setFigureBasemap(e.target.value));
+document.getElementById('figCadastreToggle').addEventListener('change', scheduleFigureOverlayRefresh);
+document.getElementById('figBoundaryToggle').addEventListener('change', ()=> redrawFigureVectors());
+document.getElementById('figBufferToggle').addEventListener('change', ()=> redrawFigureVectors());
+
+function redrawFigureVectors(){
+  if(figureBoundaryLayer){ figureMap.removeLayer(figureBoundaryLayer); figureBoundaryLayer = null; }
+  if(figureBufferLayer){ figureMap.removeLayer(figureBufferLayer); figureBufferLayer = null; }
+  if(document.getElementById('figBoundaryToggle').checked && boundaryGeom){
+    figureBoundaryLayer = L.geoJSON(boundaryGeom, { style:{ color:'#E81717', weight:2.5, fill:false } }).addTo(figureMap);
+  }
+  if(bufferMetres > 0 && document.getElementById('figBufferToggle').checked){
+    figureBufferLayer = L.geoJSON(searchGeom, { style:{ color:'#1A1C1A', weight:1.5, dashArray:'6,4', fill:false } }).addTo(figureMap);
+  }
+}
+
+async function renderFigureLegendPanel(){
+  const el = document.getElementById('figureLegendList');
+  const keyLayers = layerRows.filter(r=>r.inKey);
+  if(!keyLayers.length){ el.textContent = 'Nothing selected for the key yet.'; return; }
+  el.innerHTML = 'Loading legend…';
+  const parts = [];
+  for(const r of keyLayers){
+    const { entries, filtered } = await presentLegendFor(r.id);
+    parts.push(`<div class="legend-layer-name">${escHtml(r.name)}${filtered ? '' : ' <span style="font-weight:400;color:var(--ink-faint);">(showing full legend — couldn\'t confirm which categories apply)</span>'}</div>`);
+    if(!entries.length){ parts.push(`<div class="legend-row" style="color:var(--ink-faint);">No legend available</div>`); continue; }
+    entries.forEach(entry=>{
+      parts.push(`<div class="legend-row"><img src="data:${entry.contentType};base64,${entry.imageData}" alt=""><span>${escHtml(entry.label || '(no label)')}</span></div>`);
+    });
+  }
+  el.innerHTML = parts.join('');
+}
+
+document.getElementById('composeFigureBtn').addEventListener('click', async ()=>{
+  document.getElementById('mapStage').style.display = 'none';
+  document.getElementById('figureStage').classList.add('show');
+  document.getElementById('figureTitleInputLive').value = document.getElementById('figureTitleInput').value;
+  document.getElementById('figBufferToggleRow').style.display = bufferMetres > 0 ? '' : 'none';
+
+  initFigureMap();
+  const centroid = turf.centroid(turf.feature(boundaryGeom)).geometry.coordinates;
+  const scaleSel = document.getElementById('scaleSelect').value;
+  const startScale = scaleSel === 'custom' ? Math.max(100, Number(document.getElementById('customScaleInput').value) || 2000) : Number(scaleSel);
+  figureMap.setView([centroid[1], centroid[0]], zoomFromScale(startScale, centroid[1]), { animate:false });
+  setTimeout(()=> figureMap.invalidateSize(), 50);
+
+  redrawFigureVectors();
+  updateLiveScaleReadout();
+  await refreshFigureOverlays();
+  await renderFigureLegendPanel();
+});
+
+document.getElementById('backToEditBtn').addEventListener('click', ()=>{
+  document.getElementById('figureStage').classList.remove('show');
+  document.getElementById('mapStage').style.display = '';
+});
+
+document.getElementById('scaleSelect').addEventListener('change', e=>{
+  document.getElementById('customScaleInput').style.display = e.target.value === 'custom' ? '' : 'none';
+});
+
+/* ---- Final export: canvas composite at whatever the live figureMap is currently showing ---- */
 const CANVAS_W = 1600, CANVAS_H = 1100, TITLE_H = 64, FOOTER_H = 36, LEGEND_W = 300;
 const MAP_W = CANVAS_W - LEGEND_W, MAP_H = CANVAS_H - TITLE_H - FOOTER_H;
 
@@ -704,110 +967,84 @@ async function loadImage(url){
   });
 }
 
-async function composeFigure(){
-  if(!boundaryGeom) return;
+async function exportFigurePng(){
   const statusEl = document.getElementById('exportStatus');
-  statusEl.textContent = 'Rendering…';
+  statusEl.textContent = 'Rendering export…';
 
-  const centroid = turf.centroid(turf.feature(boundaryGeom)).geometry.coordinates;
-  const [cx, cy] = lonLatToMerc(centroid[0], centroid[1]);
-  const scale = currentScale();
+  const center = figureMap.getCenter();
+  const scale = scaleLocked ? lockedScale : scaleFromZoom(figureMap.getZoom(), center.lat);
+  const [cx, cy] = lonLatToMerc(center.lng, center.lat);
   const metresPerPixel = scale * 0.0254 / DPI;
   const mapWidthM = metresPerPixel * MAP_W, mapHeightM = metresPerPixel * MAP_H;
   const bbox = { xmin: cx - mapWidthM/2, ymin: cy - mapHeightM/2, xmax: cx + mapWidthM/2, ymax: cy + mapHeightM/2 };
   const bboxStr = `${bbox.xmin},${bbox.ymin},${bbox.xmax},${bbox.ymax}`;
 
-  const canvas = document.getElementById('figureCanvas');
+  const canvas = document.getElementById('exportCanvas');
   canvas.width = CANVAS_W; canvas.height = CANVAS_H;
   const ctx = canvas.getContext('2d');
   ctx.fillStyle = '#FFFFFF'; ctx.fillRect(0,0,CANVAS_W,CANVAS_H);
 
-  // Title
-  ctx.fillStyle = '#1A1C1A';
-  ctx.font = '600 24px Montserrat, sans-serif';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(document.getElementById('figureTitleInput').value || 'Untitled figure', 24, TITLE_H/2);
+  const title = document.getElementById('figureTitleInputLive').value || 'Untitled figure';
+  ctx.fillStyle = '#1A1C1A'; ctx.font = '600 24px Montserrat, sans-serif'; ctx.textBaseline = 'middle';
+  ctx.fillText(title, 24, TITLE_H/2);
   ctx.strokeStyle = '#E6E1DD'; ctx.beginPath(); ctx.moveTo(0,TITLE_H); ctx.lineTo(CANVAS_W,TITLE_H); ctx.stroke();
 
-  // Map area background (in case an image fails to load, this is still a clean panel, not transparent-checkerboard)
-  ctx.fillStyle = '#EDEAE4';
-  ctx.fillRect(0, TITLE_H, MAP_W, MAP_H);
+  ctx.fillStyle = '#EDEAE4'; ctx.fillRect(0, TITLE_H, MAP_W, MAP_H);
 
-  async function drawExportLayer(url, opts){
-    try{
-      const img = await loadImage(withProxy(url));
-      ctx.drawImage(img, 0, TITLE_H, MAP_W, MAP_H);
-    }catch(err){
-      console.warn('Figure layer failed to load, skipping it:', url, err);
-      if(opts && opts.warnLabel) warnings.push(opts.warnLabel + ' could not be loaded and was left off the figure.');
-    }
-  }
   const warnings = [];
-
-  if(showBasemap){
-    await drawExportLayer(`${BASEMAP_URL}/export?bbox=${bboxStr}&bboxSR=3857&imageSR=3857&size=${MAP_W},${MAP_H}&dpi=${DPI}&format=png32&transparent=false&f=image`, { warnLabel:'Base map' });
+  async function drawExportLayer(url, warnLabel){
+    try{ const img = await loadImage(withProxy(url)); ctx.drawImage(img, 0, TITLE_H, MAP_W, MAP_H); }
+    catch(err){ console.warn('Figure layer failed to load, skipping it:', url, err); warnings.push(`${warnLabel} could not be loaded and was left off the figure.`); }
   }
-  if(showCadastre){
-    await drawExportLayer(`${CADASTRE_URL}/export?bbox=${bboxStr}&bboxSR=3857&imageSR=3857&size=${MAP_W},${MAP_H}&dpi=${DPI}&layers=show:${CADASTRE_LOT_ID}&format=png32&transparent=true&f=image`, { warnLabel:'Cadastre' });
+
+  if(figureBasemapChoice === 'nswbase'){
+    await drawExportLayer(`${BASEMAP_URL}/export?bbox=${bboxStr}&bboxSR=3857&imageSR=3857&size=${MAP_W},${MAP_H}&dpi=${DPI}&format=png32&transparent=false&f=image`, 'Base map');
+  }
+  if(document.getElementById('figCadastreToggle').checked){
+    await drawExportLayer(`${CADASTRE_URL}/export?bbox=${bboxStr}&bboxSR=3857&imageSR=3857&size=${MAP_W},${MAP_H}&dpi=${DPI}&layers=show:${CADASTRE_LOT_ID}&format=png32&transparent=true&f=image`, 'Cadastre');
   }
   const mapLayerIds = layerRows.filter(r=>r.onMap).map(r=>r.id);
   if(mapLayerIds.length){
-    await drawExportLayer(`${EPI_URL}/export?bbox=${bboxStr}&bboxSR=3857&imageSR=3857&size=${MAP_W},${MAP_H}&dpi=${DPI}&layers=show:${mapLayerIds.join(',')}&format=png32&transparent=true&f=image`, { warnLabel:'Planning layers' });
+    await drawExportLayer(`${EPI_URL}/export?bbox=${bboxStr}&bboxSR=3857&imageSR=3857&size=${MAP_W},${MAP_H}&dpi=${DPI}&layers=show:${mapLayerIds.join(',')}&format=png32&transparent=true&f=image`, 'Planning layers');
   }
 
-  // Vector overlays: project each lon/lat vertex the same way the bbox
-  // itself was computed, so everything lines up with the export images.
   function projectToCanvas(lon, lat){
     const [mx, my] = lonLatToMerc(lon, lat);
     return [ (mx - bbox.xmin) / metresPerPixel, TITLE_H + MAP_H - (my - bbox.ymin) / metresPerPixel ];
   }
   function drawPolygonOutline(geom, strokeStyle, dash){
     const polys = geom.type === 'Polygon' ? [geom.coordinates] : geom.coordinates;
-    ctx.save();
-    ctx.strokeStyle = strokeStyle; ctx.lineWidth = 2.5;
+    ctx.save(); ctx.strokeStyle = strokeStyle; ctx.lineWidth = 2.5;
     if(dash) ctx.setLineDash(dash);
     polys.forEach(poly => poly.forEach(ring=>{
       ctx.beginPath();
-      ring.forEach(([lon,lat], i)=>{
-        const [x,y] = projectToCanvas(lon,lat);
-        i===0 ? ctx.moveTo(x,y) : ctx.lineTo(x,y);
-      });
+      ring.forEach(([lon,lat], i)=>{ const [x,y] = projectToCanvas(lon,lat); i===0 ? ctx.moveTo(x,y) : ctx.lineTo(x,y); });
       ctx.closePath(); ctx.stroke();
     }));
     ctx.restore();
   }
-  if(showBoundary) drawPolygonOutline(boundaryGeom, '#E81717', null);
-  if(bufferMetres > 0) drawPolygonOutline(searchGeom, '#1A1C1A', [6,4]);
+  if(document.getElementById('figBoundaryToggle').checked) drawPolygonOutline(boundaryGeom, '#E81717', null);
+  if(bufferMetres > 0 && document.getElementById('figBufferToggle').checked) drawPolygonOutline(searchGeom, '#1A1C1A', [6,4]);
 
-  // North arrow (always true-up: Web Mercator has no rotation applied)
   const naX = MAP_W - 50, naY = TITLE_H + 50;
-  ctx.save();
-  ctx.fillStyle = '#1A1C1A';
+  ctx.save(); ctx.fillStyle = '#1A1C1A';
   ctx.beginPath(); ctx.moveTo(naX, naY-22); ctx.lineTo(naX-10, naY+14); ctx.lineTo(naX, naY+6); ctx.lineTo(naX+10, naY+14); ctx.closePath(); ctx.fill();
-  ctx.font = '700 13px Montserrat, sans-serif'; ctx.textAlign = 'center';
-  ctx.fillText('N', naX, naY+32);
-  ctx.restore();
+  ctx.font = '700 13px Montserrat, sans-serif'; ctx.textAlign = 'center'; ctx.fillText('N', naX, naY+32); ctx.restore();
 
-  // Scale bar + text scale, bottom-left of the map area
   const targetBarM = niceScaleBarMetres(metresPerPixel * 180);
   const barPx = targetBarM / metresPerPixel;
   const barX = 24, barY = TITLE_H + MAP_H - 34;
-  ctx.save();
-  ctx.strokeStyle = '#1A1C1A'; ctx.fillStyle = '#1A1C1A'; ctx.lineWidth = 2;
+  ctx.save(); ctx.strokeStyle = '#1A1C1A'; ctx.fillStyle = '#1A1C1A'; ctx.lineWidth = 2;
   ctx.beginPath(); ctx.moveTo(barX,barY); ctx.lineTo(barX+barPx,barY); ctx.moveTo(barX,barY-6); ctx.lineTo(barX,barY+6); ctx.moveTo(barX+barPx,barY-6); ctx.lineTo(barX+barPx,barY+6); ctx.stroke();
   ctx.font = '500 11px Montserrat, sans-serif'; ctx.textAlign = 'center';
   ctx.fillText(targetBarM >= 1000 ? `${targetBarM/1000} km` : `${targetBarM} m`, barX+barPx/2, barY-10);
-  ctx.textAlign = 'left';
-  ctx.font = '600 11px Montserrat, sans-serif';
-  ctx.fillText(`1:${scale.toLocaleString()}`, barX, barY+22);
+  ctx.textAlign = 'left'; ctx.font = '600 11px Montserrat, sans-serif';
+  ctx.fillText(formatScale(scale), barX, barY+22);
   ctx.restore();
 
-  // Footer source line - mirrors the caption convention already used in
-  // the planners' Word reports ("Source: NSW ePlanning Spatial Viewer").
   ctx.fillStyle = '#5A5F5B'; ctx.font = '400 11px Montserrat, sans-serif'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
-  ctx.fillText('Source: NSW ePlanning Spatial Viewer (EPI Primary Planning Layers)' + (showCadastre ? '; NSW Cadastre' : ''), 24, CANVAS_H - FOOTER_H/2);
+  ctx.fillText('Source: NSW ePlanning Spatial Viewer (EPI Primary Planning Layers)' + (document.getElementById('figCadastreToggle').checked ? '; NSW Cadastre' : ''), 24, CANVAS_H - FOOTER_H/2);
 
-  // Legend panel
   const lx = MAP_W, ly0 = TITLE_H;
   ctx.fillStyle = '#F4F0EE'; ctx.fillRect(lx, 0, LEGEND_W, CANVAS_H);
   ctx.strokeStyle = '#E6E1DD'; ctx.beginPath(); ctx.moveTo(lx,0); ctx.lineTo(lx,CANVAS_H); ctx.stroke();
@@ -815,23 +1052,20 @@ async function composeFigure(){
   let ly = ly0 + 28;
   ctx.fillText('LEGEND', lx+20, ly); ly += 20;
 
-  if(showBoundary){
+  if(document.getElementById('figBoundaryToggle').checked){
     ctx.strokeStyle = '#E81717'; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.rect(lx+20, ly, 18, 12); ctx.stroke();
     ctx.fillStyle = '#1A1C1A'; ctx.font = '400 12px Montserrat, sans-serif'; ctx.fillText('Site boundary', lx+46, ly+10); ly += 26;
   }
-  if(bufferMetres > 0){
+  if(bufferMetres > 0 && document.getElementById('figBufferToggle').checked){
     ctx.strokeStyle = '#1A1C1A'; ctx.setLineDash([4,3]); ctx.lineWidth = 2; ctx.beginPath(); ctx.rect(lx+20, ly, 18, 12); ctx.stroke(); ctx.setLineDash([]);
     ctx.fillStyle = '#1A1C1A'; ctx.font = '400 12px Montserrat, sans-serif'; ctx.fillText(`Search buffer (${bufferMetres}m)`, lx+46, ly+10); ly += 26;
   }
 
   const keyLayers = layerRows.filter(r=>r.inKey);
   for(const r of keyLayers){
-    const entries = (legendCache && legendCache.get(r.id)) || [];
-    if(!entries.length){
-      ctx.fillStyle = '#1A1C1A'; ctx.font = '600 12px Montserrat, sans-serif'; ctx.fillText(r.name, lx+20, ly); ly += 22;
-      continue;
-    }
+    const { entries } = await presentLegendFor(r.id);
     ctx.fillStyle = '#1A1C1A'; ctx.font = '600 12px Montserrat, sans-serif'; ctx.fillText(r.name, lx+20, ly); ly += 18;
+    if(!entries.length){ ly += 4; continue; }
     for(const entry of entries){
       if(ly > CANVAS_H - FOOTER_H - 20) break; // out of room - rest silently omitted rather than overflowing the canvas
       try{
@@ -845,37 +1079,27 @@ async function composeFigure(){
     ly += 6;
   }
 
-  statusEl.innerHTML = warnings.length
-    ? `<span class="err">${warnings.map(escHtml).join(' ')}</span>`
-    : '<span class="ok">Figure ready.</span>';
+  return { canvas, warnings };
 }
 
-document.getElementById('composeFigureBtn').addEventListener('click', async ()=>{
-  document.getElementById('mapStage').style.display = 'none';
-  document.getElementById('figureStage').classList.add('show');
-  await composeFigure();
-});
-document.getElementById('backToEditBtn').addEventListener('click', ()=>{
-  document.getElementById('figureStage').classList.remove('show');
-  document.getElementById('mapStage').style.display = '';
-});
-document.getElementById('downloadPngBtn').addEventListener('click', ()=>{
-  const canvas = document.getElementById('figureCanvas');
+document.getElementById('downloadPngBtn').addEventListener('click', async ()=>{
   const statusEl = document.getElementById('exportStatus');
   try{
+    const { canvas, warnings } = await exportFigurePng();
     canvas.toBlob(blob=>{
       if(!blob){ statusEl.innerHTML = '<span class="err">Could not export - the canvas came back empty.</span>'; return; }
       const a = document.createElement('a');
       a.href = URL.createObjectURL(blob);
-      a.download = (document.getElementById('figureTitleInput').value || 'planning-figure').replace(/[^a-z0-9]+/gi,'_').toLowerCase() + '.png';
+      a.download = (document.getElementById('figureTitleInputLive').value || 'planning-figure').replace(/[^a-z0-9]+/gi,'_').toLowerCase() + '.png';
       a.click();
       URL.revokeObjectURL(a.href);
+      statusEl.innerHTML = warnings.length ? `<span class="err">${warnings.map(escHtml).join(' ')}</span>` : '<span class="ok">Downloaded.</span>';
     }, 'image/png');
   }catch(err){
-    // A tainted canvas (one of the export images came back without
-    // CORS headers even through the proxy) throws here rather than
-    // failing silently - surfaced plainly rather than a dead button.
-    statusEl.innerHTML = `<span class="err">Could not export as PNG (${escHtml(err.message)}) - one of the map images likely didn't come through the CORS proxy cleanly. As a fallback, take a screenshot of the figure above.</span>`;
+    // A tainted canvas (one of the export images came back without CORS
+    // headers even through the proxy) throws here rather than failing
+    // silently - surfaced plainly rather than a dead button.
+    statusEl.innerHTML = `<span class="err">Could not export as PNG (${escHtml(err.message)}) - one of the map images likely didn't come through the CORS proxy cleanly.</span>`;
   }
 });
 </script>
