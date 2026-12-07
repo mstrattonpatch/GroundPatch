@@ -102,6 +102,12 @@
     font-family:var(--sans); font-weight:600; font-size:18px; color:var(--ink);
   }
   #figurePreviewBody{ flex:1; display:flex; min-height:0; }
+  #figurePreviewBody.legend-inmap{ position:relative; }
+  #figurePreviewBody.legend-inmap #figureLegendPanel{
+    position:absolute; top:16px; right:16px; width:260px; max-height:calc(100% - 32px);
+    border:1px solid var(--line); border-left:1px solid var(--line); border-radius:8px;
+    box-shadow:0 4px 18px rgba(0,0,0,.22); z-index:600;
+  }
   #figureMap{ flex:1; min-width:0; }
   #figureLegendPanel{ width:280px; min-width:280px; background:#fff; border-left:1px solid var(--line); overflow-y:auto; padding:16px 18px; }
   #figureLegendPanel h4{ font-size:10.5px; font-weight:700; letter-spacing:.08em; text-transform:uppercase; color:var(--ink-soft); margin:0 0 12px; }
@@ -156,11 +162,11 @@
 
     <section id="bufferSection" class="disabled">
       <h2>2. Search buffer</h2>
-      <p class="note">Searches the site boundary itself by default. Add a buffer to also pick up planning layers (e.g. heritage conservation areas, flood extents) that sit just outside the lot.</p>
+      <p class="note">Defaults to a 5km radius so context layers (e.g. nearby infrastructure) have something to show. Use "Clip to site boundary" in the compose step to tighten a layer down to the site itself instead.</p>
       <div class="field">
-        <label class="field-label" for="bufferInput">Buffer distance (metres)</label>
+        <label class="field-label" for="bufferInput">Search radius (metres)</label>
         <div class="row">
-          <input type="number" id="bufferInput" value="0" min="0" max="2000" step="10">
+          <input type="number" id="bufferInput" value="5000" min="0" max="10000" step="100">
           <button class="secondary" id="applyBuffer" style="flex:none;width:auto;padding:9px 16px;">Apply</button>
         </div>
       </div>
@@ -242,7 +248,30 @@
         <h3>Context layers</h3>
         <label class="ctx-toggle"><input type="checkbox" id="figCadastreToggle" checked> Cadastre (lot boundaries)</label>
         <label class="ctx-toggle"><input type="checkbox" id="figBoundaryToggle" checked> Site boundary</label>
-        <label class="ctx-toggle" id="figBufferToggleRow" style="display:none;"><input type="checkbox" id="figBufferToggle" checked> Search buffer</label>
+        <label class="ctx-toggle" id="figBufferToggleRow" style="display:none;"><input type="checkbox" id="figBufferToggle" checked> Search radius (dashed)</label>
+        <label class="ctx-toggle"><input type="checkbox" id="figClipToSiteToggle"> Clip layers to site boundary</label>
+      </div>
+
+      <div>
+        <h3>Site boundary style</h3>
+        <div class="row" style="margin-bottom:8px;">
+          <select id="boundaryColorSelect">
+            <option value="red" selected>Red</option>
+            <option value="yellow">Yellow</option>
+          </select>
+          <select id="boundaryLineStyleSelect">
+            <option value="solid" selected>Solid</option>
+            <option value="dotted">Dotted</option>
+          </select>
+        </div>
+      </div>
+
+      <div>
+        <h3>Legend</h3>
+        <select id="legendPlacementSelect">
+          <option value="side" selected>Side key</option>
+          <option value="inmap">In-map key</option>
+        </select>
       </div>
 
       <div>
@@ -371,7 +400,7 @@ function loadGeometry(geom, label){
   boundaryGeom = geom;
   searchGeom = geom;
   bufferMetres = 0;
-  document.getElementById('bufferInput').value = 0;
+  document.getElementById('bufferInput').value = 5000;
 
   boundaryLayer = L.geoJSON(geom, { style:{ color:'#E81717', weight:2.5, fillColor:'#E81717', fillOpacity:0.08 } }).addTo(map);
   map.fitBounds(boundaryLayer.getBounds(), { padding:[40,40] });
@@ -857,18 +886,20 @@ function categoriesFor(renderer, features){
 // The inline map label for a feature — reads the SAME field(s) and the
 // SAME renderer that pick its fill colour, so the text drawn on the
 // polygon can never name a different category than the one it's
-// actually coloured as. Unique-value layers (zoning, etc.) get the
-// short code (e.g. "E4") the way the Spatial Viewer itself labels
-// them; class-breaks layers (FSR, HOB, lot size) get the break's own
-// range label, since there's no shorter code to fall back to.
+// actually coloured as. Reads the feature's own field1 value directly
+// (the same field the renderer categorises on) rather than the
+// renderer's matched category .value — for a compound renderer
+// (field1+field2+..., the SYM_CODE+LAY_CLASS pattern zoning uses) that
+// matched value is a delimited composite meant for lookup, not display,
+// and showing it raw was the wrong/garbled map label reported. The
+// short field1 value (e.g. "E4") is what the Spatial Viewer itself
+// labels parcels with. Class-breaks layers (FSR, HOB, lot size) get
+// the break's own range label, since there's no shorter code at all.
 function labelTextFor(renderer, props){
   if(!renderer || renderer.type === 'simple') return null;
   if(renderer.type === 'uniqueValue'){
-    const fields = [renderer.field1, renderer.field2, renderer.field3].filter(Boolean);
-    const delim = renderer.fieldDelimiter || ', ';
-    const key = fields.map(f=>props[f]).join(delim);
-    const info = (renderer.uniqueValueInfos||[]).find(i=>i.value===key);
-    return info ? String(info.value) : (key || null);
+    const v = props[renderer.field1];
+    return v != null ? String(v) : null;
   }
   if(renderer.type === 'classBreaks'){
     const v = Number(props[renderer.field]);
@@ -879,25 +910,41 @@ function labelTextFor(renderer, props){
   return null;
 }
 
-// Clips each feature to searchGeom (the site, or the site+buffer when
-// one's set) so a parcel-sized zoning/FSR polygon doesn't spill out
-// past the area actually being reported on. A clip failure (self-
-// intersecting source geometry, which real cadastral/zoning data
-// occasionally has) falls back to the unclipped shape rather than
-// silently dropping the feature from the figure.
-function clipFeaturesToSearchGeom(gj){
-  const siteFeature = turf.feature(searchGeom);
+// Clips each feature to targetGeom so a parcel-sized zoning/FSR polygon
+// doesn't spill out past whatever area is actually being shown. A clip
+// failure (self-intersecting source geometry, which real cadastral/
+// zoning data occasionally has) falls back to the unclipped shape
+// rather than silently dropping the feature from the figure.
+function clipFeaturesTo(gj, targetGeom){
+  const targetFeature = turf.feature(targetGeom);
   const clipped = [];
   (gj.features||[]).forEach(f=>{
     if(!f.geometry) return;
     try{
-      const result = turf.intersect(turf.feature(f.geometry), siteFeature);
+      const result = turf.intersect(turf.feature(f.geometry), targetFeature);
       if(result) clipped.push({ type:'Feature', properties: f.properties, geometry: result.geometry });
     }catch(err){
       clipped.push(f);
     }
   });
   return { type:'FeatureCollection', features: clipped };
+}
+
+// "Clip to site boundary" ON clips every on-map/in-key layer down to
+// the literal site polygon; OFF shows the full extent of whatever was
+// fetched within the search radius (e.g. nearby infrastructure that's
+// meant to extend well past the site, per the utility-plan reference).
+function effectiveFeatures(rawGj){
+  return document.getElementById('figClipToSiteToggle').checked
+    ? clipFeaturesTo(rawGj, boundaryGeom)
+    : rawGj;
+}
+
+function boundaryColorHex(){
+  return document.getElementById('boundaryColorSelect').value === 'yellow' ? '#F2C230' : '#E81717';
+}
+function boundaryIsDotted(){
+  return document.getElementById('boundaryLineStyleSelect').value === 'dotted';
 }
 
 /* =========================================================
@@ -1049,14 +1096,24 @@ function redrawFigureVectors(){
   if(figureBoundaryLayer){ figureMap.removeLayer(figureBoundaryLayer); figureBoundaryLayer = null; }
   if(figureBufferLayer){ figureMap.removeLayer(figureBufferLayer); figureBufferLayer = null; }
   if(document.getElementById('figBoundaryToggle').checked && boundaryGeom){
-    figureBoundaryLayer = L.geoJSON(boundaryGeom, { style:{ color:'#E81717', weight:2.5, fill:false } }).addTo(figureMap);
+    figureBoundaryLayer = L.geoJSON(boundaryGeom, {
+      style:{ color: boundaryColorHex(), weight:2.5, fill:false, dashArray: boundaryIsDotted() ? '2,4' : null }
+    }).addTo(figureMap);
   }
   if(bufferMetres > 0 && document.getElementById('figBufferToggle').checked){
     figureBufferLayer = L.geoJSON(searchGeom, { style:{ color:'#1A1C1A', weight:1.5, dashArray:'6,4', fill:false } }).addTo(figureMap);
   }
+  renderFigureLegendPanel();
 }
 document.getElementById('figBoundaryToggle').addEventListener('change', redrawFigureVectors);
 document.getElementById('figBufferToggle').addEventListener('change', redrawFigureVectors);
+document.getElementById('boundaryColorSelect').addEventListener('change', redrawFigureVectors);
+document.getElementById('boundaryLineStyleSelect').addEventListener('change', redrawFigureVectors);
+document.getElementById('figClipToSiteToggle').addEventListener('change', ()=>{ renderEpiLayers(); renderFigureLegendPanel(); });
+document.getElementById('legendPlacementSelect').addEventListener('change', e=>{
+  document.getElementById('figurePreviewBody').classList.toggle('legend-inmap', e.target.value === 'inmap');
+  setTimeout(()=> figureMap && figureMap.invalidateSize(), 0);
+});
 
 async function renderCadastreLayer(){
   if(figureCadastreLayer){ figureMap.removeLayer(figureCadastreLayer); figureCadastreLayer = null; }
@@ -1086,7 +1143,7 @@ async function renderEpiLayers(){
       // Clipped to the search area (site, or site+buffer) so a parcel-
       // sized planning polygon doesn't spill past the area being
       // reported on - matches what you flagged in the screenshot.
-      const gj = clipFeaturesToSearchGeom(rawGj);
+      const gj = effectiveFeatures(rawGj);
       const styler = stylerFor(renderer, excluded);
       L.geoJSON(gj, {
         style: styler,
@@ -1117,16 +1174,44 @@ function refreshFigureIfOpen(){
   renderFigureLegendPanel();
 }
 
+// A dedicated row builder (not a plain swatch div) so the boundary's
+// legend entry can show its actual line style - solid or dotted,
+// red or yellow - matching whatever's currently selected, rather than
+// a generic filled square like the layer categories get.
+function buildLineSwatch(colorHex, dotted){
+  const sw = document.createElement('span');
+  sw.className = 'swatch';
+  sw.style.background = 'none';
+  sw.style.border = 'none';
+  sw.style.borderBottom = `3px ${dotted ? 'dotted' : 'solid'} ${colorHex}`;
+  sw.style.height = '0';
+  sw.style.alignSelf = 'center';
+  return sw;
+}
+
 async function renderFigureLegendPanel(){
   const el = document.getElementById('figureLegendList');
-  const keyLayers = layerRows.filter(r=>r.inKey);
-  if(!keyLayers.length){ el.textContent = 'Nothing selected for the key yet.'; return; }
   el.innerHTML = '';
+
+  if(document.getElementById('figBoundaryToggle').checked && boundaryGeom){
+    const row = document.createElement('div'); row.className = 'legend-row';
+    row.appendChild(buildLineSwatch(boundaryColorHex(), boundaryIsDotted()));
+    const label = document.createElement('span'); label.className = 'legend-label'; label.textContent = 'Site boundary';
+    row.appendChild(label);
+    el.appendChild(row);
+  }
+
+  const keyLayers = layerRows.filter(r=>r.inKey);
+  if(!keyLayers.length){
+    if(!el.children.length) el.textContent = 'Nothing selected for the key yet.';
+    return;
+  }
   for(const r of keyLayers){
     try{
-      const [detail, gj] = await Promise.all([fetchLayerDetail(r.id), fetchLayerFeatures(r.id)]);
+      const [detail, rawGj] = await Promise.all([fetchLayerDetail(r.id), fetchLayerFeatures(r.id)]);
       const renderer = detail.drawingInfo && detail.drawingInfo.renderer;
       const excluded = excludedCategories.get(r.id) || new Set();
+      const gj = effectiveFeatures(rawGj);
       const cats = categoriesFor(renderer, gj.features||[]).filter(c => c.key===null || !excluded.has(c.key));
 
       const nameDiv = document.createElement('div');
@@ -1211,7 +1296,6 @@ document.getElementById('scaleSelect').addEventListener('change', e=>{
    so there's no tainted-canvas risk for the data that actually matters
    (the planning layers, Cadastre, boundary). ---- */
 const CANVAS_W = 1600, CANVAS_H = 1100, TITLE_H = 64, FOOTER_H = 36, LEGEND_W = 300;
-const MAP_W = CANVAS_W - LEGEND_W, MAP_H = CANVAS_H - TITLE_H - FOOTER_H;
 
 async function loadImage(url){
   return new Promise((resolve, reject)=>{
@@ -1282,17 +1366,79 @@ function drawFeatureLabels(ctx, gj, renderer, excluded, projectFn){
   });
 }
 
+// One shared list of legend rows (boundary/buffer first, then each
+// in-key layer's present categories), drawn by drawLegendItems() into
+// either the fixed side panel or the floating in-map box - so the two
+// layouts can never show different content, only a different frame.
+async function buildLegendItems(){
+  const items = [];
+  if(document.getElementById('figBoundaryToggle').checked){
+    items.push({ kind:'line', color: boundaryColorHex(), dotted: boundaryIsDotted(), label:'Site boundary' });
+  }
+  if(bufferMetres > 0 && document.getElementById('figBufferToggle').checked){
+    items.push({ kind:'line', color:'#1A1C1A', dotted:true, label:`Search radius (${bufferMetres}m)` });
+  }
+  for(const r of layerRows.filter(x=>x.inKey)){
+    let detail, rawGj;
+    try{ [detail, rawGj] = await Promise.all([fetchLayerDetail(r.id), fetchLayerFeatures(r.id)]); }
+    catch(err){ continue; } // already warned about above if it's also on the map; if key-only and failing, just skip its legend block
+    const renderer = detail.drawingInfo && detail.drawingInfo.renderer;
+    const excluded = excludedCategories.get(r.id) || new Set();
+    const gj = effectiveFeatures(rawGj);
+    const cats = categoriesFor(renderer, gj.features||[]).filter(c => c.key===null || !excluded.has(c.key));
+    items.push({ kind:'heading', label: r.name });
+    if(!cats.length){ items.push({ kind:'note', label:'(no categories shown)' }); continue; }
+    cats.forEach(cat=> items.push({ kind:'swatch', color: cat.symbol?esriRgb(cat.symbol.color):'#ccc', alpha: cat.symbol?esriAlpha(cat.symbol.color):1, label: cat.label }));
+  }
+  return items;
+}
+function legendItemHeight(kind){ return { heading:18, note:20, line:24, swatch:22 }[kind] || 20; }
+function estimateLegendHeight(items){ return items.reduce((h,i)=> h + legendItemHeight(i.kind), 0); }
+function drawLegendItems(ctx, items, x, startY, maxY){
+  let y = startY;
+  for(const item of items){
+    if(y > maxY) break;
+    if(item.kind === 'heading'){
+      ctx.fillStyle = '#1A1C1A'; ctx.font = '600 12px Montserrat, sans-serif'; ctx.textAlign='left'; ctx.textBaseline='alphabetic';
+      ctx.fillText(item.label, x, y);
+    }else if(item.kind === 'note'){
+      ctx.fillStyle = '#868B86'; ctx.font = '400 11px Montserrat, sans-serif'; ctx.textAlign='left'; ctx.textBaseline='alphabetic';
+      ctx.fillText(item.label, x, y);
+    }else if(item.kind === 'line'){
+      ctx.save(); ctx.strokeStyle = item.color; ctx.lineWidth = 2.5;
+      if(item.dotted) ctx.setLineDash([3,3]);
+      ctx.beginPath(); ctx.moveTo(x, y-5); ctx.lineTo(x+18, y-5); ctx.stroke();
+      ctx.restore();
+      ctx.fillStyle = '#1A1C1A'; ctx.font = '400 12px Montserrat, sans-serif'; ctx.textAlign='left'; ctx.textBaseline='alphabetic';
+      ctx.fillText(item.label, x+26, y);
+    }else if(item.kind === 'swatch'){
+      ctx.save();
+      ctx.fillStyle = item.color; ctx.globalAlpha = item.alpha;
+      ctx.fillRect(x+4, y-12, 18, 12);
+      ctx.globalAlpha = 1; ctx.strokeStyle = 'rgba(0,0,0,0.25)'; ctx.lineWidth = 1; ctx.strokeRect(x+4, y-12, 18, 12);
+      ctx.restore();
+      ctx.fillStyle = '#1A1C1A'; ctx.font = '400 11.5px Montserrat, sans-serif'; ctx.textAlign='left'; ctx.textBaseline='alphabetic';
+      ctx.fillText(item.label, x+30, y);
+    }
+    y += legendItemHeight(item.kind);
+  }
+  return y;
+}
+
 async function exportFigurePng(){
   const statusEl = document.getElementById('exportStatus');
   statusEl.textContent = 'Rendering export…';
   const transparency = transparencyFactor();
   const warnings = [];
+  const legendMode = document.getElementById('legendPlacementSelect').value; // 'side' | 'inmap'
+  const mapW = legendMode === 'side' ? CANVAS_W - LEGEND_W : CANVAS_W - 48;
+  const mapH = CANVAS_H - TITLE_H - FOOTER_H;
 
   const center = figureMap.getCenter();
   const scale = scaleLocked ? lockedScale : scaleFromZoom(figureMap.getZoom(), center.lat);
   const [cx, cy] = lonLatToMerc(center.lng, center.lat);
   const metresPerPixel = scale * 0.0254 / DPI;
-  const mapWidthM = metresPerPixel * MAP_W, mapHeightM = metresPerPixel * MAP_H;
+  const mapWidthM = metresPerPixel * mapW, mapHeightM = metresPerPixel * mapH;
   const bbox = { xmin: cx - mapWidthM/2, ymin: cy - mapHeightM/2, xmax: cx + mapWidthM/2, ymax: cy + mapHeightM/2 };
 
   const canvas = document.getElementById('exportCanvas');
@@ -1305,11 +1451,11 @@ async function exportFigurePng(){
   ctx.fillText(title, 24, TITLE_H/2);
   ctx.strokeStyle = '#E6E1DD'; ctx.beginPath(); ctx.moveTo(0,TITLE_H); ctx.lineTo(CANVAS_W,TITLE_H); ctx.stroke();
 
-  ctx.fillStyle = '#EDEAE4'; ctx.fillRect(0, TITLE_H, MAP_W, MAP_H);
+  ctx.fillStyle = '#EDEAE4'; ctx.fillRect(0, TITLE_H, mapW, mapH);
 
   function projectToCanvas(lon, lat){
     const [mx, my] = lonLatToMerc(lon, lat);
-    return [ (mx - bbox.xmin) / metresPerPixel, TITLE_H + MAP_H - (my - bbox.ymin) / metresPerPixel ];
+    return [ (mx - bbox.xmin) / metresPerPixel, TITLE_H + mapH - (my - bbox.ymin) / metresPerPixel ];
   }
   function drawPolygonOutline(geom, strokeStyle, dash){
     const polys = geom.type === 'Polygon' ? [geom.coordinates] : geom.coordinates;
@@ -1324,12 +1470,12 @@ async function exportFigurePng(){
   }
 
   ctx.save();
-  ctx.beginPath(); ctx.rect(0, TITLE_H, MAP_W, MAP_H); ctx.clip(); // keep every layer inside the map panel
+  ctx.beginPath(); ctx.rect(0, TITLE_H, mapW, mapH); ctx.clip(); // keep every layer inside the map panel
 
   if(figureBasemapChoice === 'nswbase'){
     try{
-      const img = await loadImage(withProxy(`${BASEMAP_URL}/export?bbox=${bbox.xmin},${bbox.ymin},${bbox.xmax},${bbox.ymax}&bboxSR=3857&imageSR=3857&size=${MAP_W},${MAP_H}&dpi=${DPI}&format=png32&transparent=false&f=image`));
-      ctx.drawImage(img, 0, TITLE_H, MAP_W, MAP_H);
+      const img = await loadImage(withProxy(`${BASEMAP_URL}/export?bbox=${bbox.xmin},${bbox.ymin},${bbox.xmax},${bbox.ymax}&bboxSR=3857&imageSR=3857&size=${mapW},${mapH}&dpi=${DPI}&format=png32&transparent=false&f=image`));
+      ctx.drawImage(img, 0, TITLE_H, mapW, mapH);
     }catch(err){ warnings.push('Base map could not be loaded and was left off the figure.'); }
   }
 
@@ -1346,25 +1492,27 @@ async function exportFigurePng(){
       const [detail, rawGj] = await Promise.all([fetchLayerDetail(r.id), fetchLayerFeatures(r.id)]);
       const renderer = detail.drawingInfo && detail.drawingInfo.renderer;
       const excluded = excludedCategories.get(r.id) || new Set();
-      const gj = clipFeaturesToSearchGeom(rawGj);
+      const gj = effectiveFeatures(rawGj);
       drawGeoJSONFeatures(ctx, gj, renderer, excluded, transparency, projectToCanvas);
       drawFeatureLabels(ctx, gj, renderer, excluded, projectToCanvas);
     }catch(err){ warnings.push(`${r.name} could not be loaded and was left off the figure.`); }
   }
 
-  if(document.getElementById('figBoundaryToggle').checked) drawPolygonOutline(boundaryGeom, '#E81717', null);
+  if(document.getElementById('figBoundaryToggle').checked){
+    drawPolygonOutline(boundaryGeom, boundaryColorHex(), boundaryIsDotted() ? [2,4] : null);
+  }
   if(bufferMetres > 0 && document.getElementById('figBufferToggle').checked) drawPolygonOutline(searchGeom, '#1A1C1A', [6,4]);
 
   ctx.restore(); // end map-panel clip
 
-  const naX = MAP_W - 50, naY = TITLE_H + 50;
+  const naX = mapW - 50, naY = TITLE_H + 50;
   ctx.save(); ctx.fillStyle = '#1A1C1A';
   ctx.beginPath(); ctx.moveTo(naX, naY-22); ctx.lineTo(naX-10, naY+14); ctx.lineTo(naX, naY+6); ctx.lineTo(naX+10, naY+14); ctx.closePath(); ctx.fill();
   ctx.font = '700 13px Montserrat, sans-serif'; ctx.textAlign = 'center'; ctx.fillText('N', naX, naY+32); ctx.restore();
 
   const targetBarM = niceScaleBarMetres(metresPerPixel * 180);
   const barPx = targetBarM / metresPerPixel;
-  const barX = 24, barY = TITLE_H + MAP_H - 34;
+  const barX = 24, barY = TITLE_H + mapH - 34;
   ctx.save(); ctx.strokeStyle = '#1A1C1A'; ctx.fillStyle = '#1A1C1A'; ctx.lineWidth = 2;
   ctx.beginPath(); ctx.moveTo(barX,barY); ctx.lineTo(barX+barPx,barY); ctx.moveTo(barX,barY-6); ctx.lineTo(barX,barY+6); ctx.moveTo(barX+barPx,barY-6); ctx.lineTo(barX+barPx,barY+6); ctx.stroke();
   ctx.font = '500 11px Montserrat, sans-serif'; ctx.textAlign = 'center';
@@ -1376,44 +1524,29 @@ async function exportFigurePng(){
   ctx.fillStyle = '#5A5F5B'; ctx.font = '400 11px Montserrat, sans-serif'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
   ctx.fillText('Source: NSW ePlanning Spatial Viewer (EPI Primary Planning Layers)' + (document.getElementById('figCadastreToggle').checked ? '; NSW Cadastre' : ''), 24, CANVAS_H - FOOTER_H/2);
 
-  const lx = MAP_W, ly0 = TITLE_H;
-  ctx.fillStyle = '#F4F0EE'; ctx.fillRect(lx, 0, LEGEND_W, CANVAS_H);
-  ctx.strokeStyle = '#E6E1DD'; ctx.beginPath(); ctx.moveTo(lx,0); ctx.lineTo(lx,CANVAS_H); ctx.stroke();
-  ctx.fillStyle = '#5A5F5B'; ctx.font = '700 11px Montserrat, sans-serif'; ctx.textAlign='left'; ctx.textBaseline='alphabetic';
-  let ly = ly0 + 28;
-  ctx.fillText('LEGEND', lx+20, ly); ly += 20;
-
-  if(document.getElementById('figBoundaryToggle').checked){
-    ctx.strokeStyle = '#E81717'; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.rect(lx+20, ly, 18, 12); ctx.stroke();
-    ctx.fillStyle = '#1A1C1A'; ctx.font = '400 12px Montserrat, sans-serif'; ctx.fillText('Site boundary', lx+46, ly+10); ly += 26;
-  }
-  if(bufferMetres > 0 && document.getElementById('figBufferToggle').checked){
-    ctx.strokeStyle = '#1A1C1A'; ctx.setLineDash([4,3]); ctx.lineWidth = 2; ctx.beginPath(); ctx.rect(lx+20, ly, 18, 12); ctx.stroke(); ctx.setLineDash([]);
-    ctx.fillStyle = '#1A1C1A'; ctx.font = '400 12px Montserrat, sans-serif'; ctx.fillText(`Search buffer (${bufferMetres}m)`, lx+46, ly+10); ly += 26;
-  }
-
-  for(const r of layerRows.filter(x=>x.inKey)){
-    let detail, gj;
-    try{ [detail, gj] = await Promise.all([fetchLayerDetail(r.id), fetchLayerFeatures(r.id)]); }
-    catch(err){ continue; } // already warned about above if it's also on the map; if key-only and failing, just skip its legend block
-    const renderer = detail.drawingInfo && detail.drawingInfo.renderer;
-    const excluded = excludedCategories.get(r.id) || new Set();
-    const cats = categoriesFor(renderer, gj.features||[]).filter(c => c.key===null || !excluded.has(c.key));
-    ctx.fillStyle = '#1A1C1A'; ctx.font = '600 12px Montserrat, sans-serif'; ctx.fillText(r.name, lx+20, ly); ly += 18;
-    if(!cats.length){ ly += 4; continue; }
-    for(const cat of cats){
-      if(ly > CANVAS_H - FOOTER_H - 20) break; // out of room - rest silently omitted rather than overflowing the canvas
-      ctx.save();
-      ctx.fillStyle = cat.symbol ? esriRgb(cat.symbol.color) : '#ccc';
-      ctx.globalAlpha = cat.symbol ? esriAlpha(cat.symbol.color) : 1;
-      ctx.fillRect(lx+24, ly-12, 18, 12);
-      ctx.globalAlpha = 1; ctx.strokeStyle = 'rgba(0,0,0,0.25)'; ctx.lineWidth = 1; ctx.strokeRect(lx+24, ly-12, 18, 12);
-      ctx.restore();
-      ctx.fillStyle = '#1A1C1A'; ctx.font = '400 11.5px Montserrat, sans-serif';
-      ctx.fillText(cat.label, lx+50, ly);
-      ly += 22;
-    }
-    ly += 6;
+  const items = await buildLegendItems();
+  if(legendMode === 'side'){
+    const lx = mapW;
+    ctx.fillStyle = '#F4F0EE'; ctx.fillRect(lx, 0, LEGEND_W, CANVAS_H);
+    ctx.strokeStyle = '#E6E1DD'; ctx.beginPath(); ctx.moveTo(lx,0); ctx.lineTo(lx,CANVAS_H); ctx.stroke();
+    ctx.fillStyle = '#5A5F5B'; ctx.font = '700 11px Montserrat, sans-serif'; ctx.textAlign='left'; ctx.textBaseline='alphabetic';
+    ctx.fillText('LEGEND', lx+20, TITLE_H+28);
+    drawLegendItems(ctx, items, lx+20, TITLE_H+48, CANVAS_H - FOOTER_H - 10);
+  }else{
+    const boxW = 260;
+    const boxH = Math.min(estimateLegendHeight(items) + 50, mapH - 32);
+    const boxX = mapW - boxW - 16, boxY = TITLE_H + 16;
+    ctx.save();
+    ctx.shadowColor = 'rgba(0,0,0,0.25)'; ctx.shadowBlur = 14; ctx.shadowOffsetY = 4;
+    ctx.fillStyle = '#FFFFFF';
+    ctx.beginPath();
+    if(ctx.roundRect) ctx.roundRect(boxX, boxY, boxW, boxH, 8); else ctx.rect(boxX, boxY, boxW, boxH);
+    ctx.fill();
+    ctx.restore();
+    ctx.strokeStyle = '#E6E1DD'; ctx.lineWidth = 1; ctx.strokeRect(boxX, boxY, boxW, boxH);
+    ctx.fillStyle = '#5A5F5B'; ctx.font = '700 11px Montserrat, sans-serif'; ctx.textAlign='left'; ctx.textBaseline='alphabetic';
+    ctx.fillText('LEGEND', boxX+16, boxY+26);
+    drawLegendItems(ctx, items, boxX+16, boxY+46, boxY+boxH-10);
   }
 
   return { canvas, warnings };
