@@ -1610,20 +1610,32 @@ async function exportFigurePng(){
 
   ctx.restore(); // end map-panel clip
 
-  const naX = mapW - 64*uiScale, naY = TITLE_H + 66*uiScale;
-  ctx.save(); ctx.fillStyle = '#1A1C1A';
-  ctx.beginPath(); ctx.moveTo(naX, naY-30*uiScale); ctx.lineTo(naX-14*uiScale, naY+18*uiScale); ctx.lineTo(naX, naY+8*uiScale); ctx.lineTo(naX+14*uiScale, naY+18*uiScale); ctx.closePath(); ctx.fill();
-  ctx.font = `700 ${17*uiScale}px Montserrat, sans-serif`; ctx.textAlign = 'center'; ctx.fillText('N', naX, naY+42*uiScale); ctx.restore();
+  // North arrow: top-left corner, just under the title bar.
+  const naX = 56*uiScale, naY = TITLE_H + 56*uiScale;
+  ctx.save();
+  ctx.fillStyle = '#FFFFFF'; ctx.strokeStyle = 'rgba(0,0,0,0.6)'; ctx.lineWidth = 1.5*uiScale;
+  ctx.beginPath(); ctx.moveTo(naX, naY-30*uiScale); ctx.lineTo(naX-14*uiScale, naY+18*uiScale); ctx.lineTo(naX, naY+8*uiScale); ctx.lineTo(naX+14*uiScale, naY+18*uiScale); ctx.closePath();
+  ctx.fill(); ctx.stroke();
+  ctx.font = `700 ${17*uiScale}px Montserrat, sans-serif`; ctx.textAlign = 'center';
+  ctx.lineWidth = 3*uiScale; ctx.strokeStyle = 'rgba(0,0,0,0.6)'; ctx.strokeText('N', naX, naY+42*uiScale);
+  ctx.fillStyle = '#FFFFFF'; ctx.fillText('N', naX, naY+42*uiScale);
+  ctx.restore();
 
   const targetBarM = niceScaleBarMetres(metresPerPixel * 240);
   const barPx = targetBarM / metresPerPixel;
   const barX = 32*uiScale, barY = TITLE_H + mapH - 56*uiScale;
-  ctx.save(); ctx.strokeStyle = '#1A1C1A'; ctx.fillStyle = '#1A1C1A'; ctx.lineWidth = 6*uiScale;
+  ctx.save(); ctx.strokeStyle = '#FFFFFF'; ctx.fillStyle = '#FFFFFF'; ctx.lineWidth = 6*uiScale;
+  ctx.shadowColor = 'rgba(0,0,0,0.6)'; ctx.shadowBlur = 3*uiScale;
   ctx.beginPath(); ctx.moveTo(barX,barY); ctx.lineTo(barX+barPx,barY); ctx.moveTo(barX,barY-13*uiScale); ctx.lineTo(barX,barY+13*uiScale); ctx.moveTo(barX+barPx,barY-13*uiScale); ctx.lineTo(barX+barPx,barY+13*uiScale); ctx.stroke();
+  ctx.shadowBlur = 0;
   ctx.font = `600 ${20*uiScale}px Montserrat, sans-serif`; ctx.textAlign = 'center';
-  ctx.fillText(targetBarM >= 1000 ? `${targetBarM/1000} km` : `${targetBarM} m`, barX+barPx/2, barY-21*uiScale);
+  ctx.lineWidth = 3*uiScale; ctx.strokeStyle = 'rgba(0,0,0,0.6)';
+  const barLabel = targetBarM >= 1000 ? `${targetBarM/1000} km` : `${targetBarM} m`;
+  ctx.strokeText(barLabel, barX+barPx/2, barY-21*uiScale);
+  ctx.fillStyle = '#FFFFFF'; ctx.fillText(barLabel, barX+barPx/2, barY-21*uiScale);
   ctx.textAlign = 'left'; ctx.font = `700 ${20*uiScale}px Montserrat, sans-serif`;
-  ctx.fillText(formatScale(scale), barX, barY+38*uiScale);
+  ctx.strokeStyle = 'rgba(0,0,0,0.6)'; ctx.strokeText(formatScale(scale), barX, barY+38*uiScale);
+  ctx.fillStyle = '#FFFFFF'; ctx.fillText(formatScale(scale), barX, barY+38*uiScale);
   ctx.restore();
 
   ctx.fillStyle = '#5A5F5B'; ctx.font = '400 11px Montserrat, sans-serif'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
