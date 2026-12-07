@@ -419,7 +419,11 @@ function debounce(fn, ms){ let t; return (...a)=>{ clearTimeout(t); t=setTimeout
 /* =========================================================
    Map + site state
 ========================================================= */
-const map = L.map('map', { zoomControl:true, preferCanvas:true }).setView([-33.87, 151.21], 11);
+// Fine zoom stepping (small zoomSnap/zoomDelta, a less-twitchy scroll
+// wheel) so a single scroll notch or +/- click is a small, controlled
+// nudge in scale rather than the default's big jump (zoomSnap:1 doubles
+// or halves the ground distance shown per step).
+const map = L.map('map', { zoomSnap:0.1, zoomDelta:0.1, wheelPxPerZoomLevel:240, zoomControl:true, preferCanvas:true }).setView([-33.87, 151.21], 11);
 L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
   maxZoom:22, maxNativeZoom:19, attribution:'Esri, Maxar, Earthstar Geographics'
 }).addTo(map);
@@ -437,6 +441,8 @@ let bufferLayer = null;
 function clearBoundaryLayers(){
   if(boundaryLayer){ map.removeLayer(boundaryLayer); boundaryLayer = null; }
   if(bufferLayer){ map.removeLayer(bufferLayer); bufferLayer = null; }
+  if(mapEpiLayerHolder.group){ map.removeLayer(mapEpiLayerHolder.group); mapEpiLayerHolder.group = null; }
+  clearLabelMarkers(map, mapLabelMarkers);
 }
 
 function loadGeometry(geom, label){
@@ -771,6 +777,7 @@ document.getElementById('runDiscovery').addEventListener('click', async ()=>{
       .sort((a,b)=> (b.count>0) - (a.count>0) || a.name.localeCompare(b.name))
       .map(r => ({ ...r, onMap: r.count > 0, inKey: r.count > 0 }));
     renderLayerList();
+    renderEpiLayersOnMainMap(); // layers default to "on" - show them immediately, no toggle needed
     const foundCount = layerRows.filter(r=>r.count>0).length;
     statusEl.innerHTML = `<span class="ok">${foundCount} of ${layerRows.length} layer(s) have data at this site.</span>`;
     document.getElementById('layersSection').classList.remove('disabled');
@@ -805,7 +812,7 @@ function renderLayerList(){
       const r = layerRows.find(r=>r.id===id);
       r.onMap = e.target.checked;
       r.inKey = e.target.checked;
-      refreshFigureIfOpen();
+      refreshVisibleLayers();
     });
   });
 }
@@ -1067,11 +1074,19 @@ function niceScaleBarMetres(targetM){
 let figureMap = null;
 let figureZoomControl = null;
 let figureBasemapTileLayer = null, figureBasemapOverlay = null;
-let figureEpiLayerGroup = null, figureCadastreLayer = null;
+let figureCadastreLayer = null;
 let figureBoundaryLayer = null, figureBufferLayer = null;
 let figureLabelMarkers = [];
 let scaleLocked = false, lockedScale = null;
 let figureBasemapChoice = 'none';
+
+// A layer toggled "on" in step 4 should be visible immediately, on
+// whatever map is actually in front of the user right now - which is
+// the site-selection map (`map`) until "Compose figure" is clicked, and
+// the separate compose preview (`figureMap`) afterwards. These mirror
+// the figure* layer-group/label state above, but for the main map.
+let mapEpiLayerGroup = null;
+let mapLabelMarkers = [];
 
 // Boundary/buffer are redrawn after every Cadastre/EPI re-render so the
 // site outline always sits above the planning layers, whatever order
@@ -1080,20 +1095,24 @@ function bringBoundaryToFront(){
   if(figureBoundaryLayer) figureBoundaryLayer.bringToFront();
   if(figureBufferLayer) figureBufferLayer.bringToFront();
 }
-
-function clearFigureLabels(){
-  figureLabelMarkers.forEach(m=> figureMap.removeLayer(m));
-  figureLabelMarkers = [];
+function bringMainBoundaryToFront(){
+  if(boundaryLayer) boundaryLayer.bringToFront();
+  if(bufferLayer) bufferLayer.bringToFront();
 }
-function addFigureLabel(geometry, text){
+
+function clearLabelMarkers(targetMap, markers){
+  markers.forEach(m=> targetMap.removeLayer(m));
+  markers.length = 0;
+}
+function addLabelMarker(targetMap, markers, geometry, text){
   if(!text) return;
   let lon, lat;
   try{ [lon, lat] = turf.pointOnFeature(turf.feature(geometry)).geometry.coordinates; }
   catch(err){ return; }
   const marker = L.marker([lat, lon], { icon: L.divIcon({ className:'', html:'', iconSize:[0,0] }), interactive:false });
-  marker.addTo(figureMap);
+  marker.addTo(targetMap);
   marker.bindTooltip(text, { permanent:true, direction:'center', className:'poly-label-tooltip' }).openTooltip();
-  figureLabelMarkers.push(marker);
+  markers.push(marker);
 }
 
 const FIGURE_TILE_BASEMAPS = {
@@ -1103,7 +1122,7 @@ const FIGURE_TILE_BASEMAPS = {
 
 function initFigureMap(){
   if(figureMap) return;
-  figureMap = L.map('figureMap', { zoomSnap:0.25, zoomControl:true, preferCanvas:true });
+  figureMap = L.map('figureMap', { zoomSnap:0.1, zoomDelta:0.1, wheelPxPerZoomLevel:240, zoomControl:true, preferCanvas:true });
   figureZoomControl = figureMap.zoomControl;
   L.control.scale({ metric:true, imperial:false, position:'bottomleft' }).addTo(figureMap);
   // Only the optional raster NSW-base-map backdrop needs re-requesting
@@ -1223,9 +1242,14 @@ async function renderCadastreLayer(){
 }
 document.getElementById('figCadastreToggle').addEventListener('change', renderCadastreLayer);
 
-async function renderEpiLayers(){
-  if(figureEpiLayerGroup){ figureMap.removeLayer(figureEpiLayerGroup); figureEpiLayerGroup = null; }
-  clearFigureLabels();
+// Shared by the main site-selection map (visible before "Compose figure"
+// is ever clicked) and the figure compose preview - a layer toggled on
+// in step 4 should show up immediately on whichever of the two is
+// actually in front of the user, and both need the exact same
+// styling/clipping/labelling, so there is one implementation.
+async function renderEpiLayersOn(targetMap, groupHolder, markers, afterRender){
+  if(groupHolder.group){ targetMap.removeLayer(groupHolder.group); groupHolder.group = null; }
+  clearLabelMarkers(targetMap, markers);
   const mapLayers = layerRows.filter(r=>r.onMap);
   if(!mapLayers.length) return;
   const group = L.layerGroup();
@@ -1250,25 +1274,42 @@ async function renderEpiLayers(){
       gj.features.forEach(f=>{
         const style = computeFeatureStyle(renderer, f.properties||{}, excluded, 1);
         if(style.skip) return;
-        addFigureLabel(f.geometry, labelTextFor(renderer, f.properties||{}));
+        addLabelMarker(targetMap, markers, f.geometry, labelTextFor(renderer, f.properties||{}));
       });
     }catch(err){
       console.warn(`Could not render layer ${r.name} (${r.id}):`, err);
       document.getElementById('exportStatus').innerHTML = `<span class="err">Could not load ${escHtml(r.name)}: ${escHtml(err.message)}</span>`;
     }
   }
-  figureEpiLayerGroup = group.addTo(figureMap);
-  bringBoundaryToFront();
+  groupHolder.group = group.addTo(targetMap);
+  if(afterRender) afterRender();
 }
+
+const figureEpiLayerHolder = { group: null };
+async function renderEpiLayers(){
+  await renderEpiLayersOn(figureMap, figureEpiLayerHolder, figureLabelMarkers, bringBoundaryToFront);
+}
+
+const mapEpiLayerHolder = { group: null };
+async function renderEpiLayersOnMainMap(){
+  await renderEpiLayersOn(map, mapEpiLayerHolder, mapLabelMarkers, bringMainBoundaryToFront);
+}
+
 document.getElementById('transparencySlider').addEventListener('input', ()=>{
   document.getElementById('transparencyValue').textContent = document.getElementById('transparencySlider').value + '%';
   renderEpiLayers();
 });
 
-function refreshFigureIfOpen(){
-  if(!document.getElementById('figureStage').classList.contains('show')) return;
-  renderEpiLayers();
-  renderFigureLegendPanel();
+// Called whenever a layer's on/off toggle changes. Always updates
+// whichever map is actually visible right now: the site-selection map
+// before "Compose figure" has been clicked, the compose preview after.
+function refreshVisibleLayers(){
+  if(document.getElementById('figureStage').classList.contains('show')){
+    renderEpiLayers();
+    renderFigureLegendPanel();
+  }else{
+    renderEpiLayersOnMainMap();
+  }
 }
 
 // A dedicated row builder (not a plain swatch div) so the boundary's
@@ -1440,7 +1481,7 @@ function drawGeoJSONFeatures(ctx, gj, renderer, excluded, transparency, projectF
   });
 }
 
-// Mirrors addFigureLabel() for the canvas export - same white-halo
+// Mirrors addLabelMarker() for the canvas export - same white-halo
 // convention as the live map's .poly-label-tooltip, same labelTextFor()
 // so the export can't show different codes than the live preview did.
 function drawFeatureLabels(ctx, gj, renderer, excluded, projectFn){
