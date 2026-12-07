@@ -1266,22 +1266,44 @@ function labelTextFor(renderer, props){
 // the renderer. `null` suppresses labels for that layer entirely. A
 // layer not listed here (anything outside this specific set) falls
 // back to labelTextFor()'s generic "same field as the symbology" rule.
+// Each entry is a "{FIELD}" substitution template, a function(props) for
+// a layer whose rule needs a condition or a string transform (neither of
+// which a plain template can express), or `null` to suppress labels for
+// that layer entirely.
 const LAYER_LABEL_TEMPLATES = {
   'Floor Space Ratio': '{FSR}:1',
   'Height of Building': '{MAX_B_H} {UNITS}',
   'Land Zoning': '{SYM_CODE}',
   'Lot Size': '{LOT_SIZE} {UNITS}',
   'Heritage': null,
+  // Two rules: LAY_CLASS values already reading "Class N" are shown as-is;
+  // anything else is an Acid Sulfate Soil Area vs. its surrounding buffer.
+  'Acid Sulfate Soils': props => {
+    const cls = props.LAY_CLASS;
+    if(cls == null) return null;
+    if(/^Class /.test(cls)) return cls;
+    return /^Acid Sulfate Soil Area/.test(cls) ? 'ASS Area (≤5 m AHD)' : 'ASS Buffer (5–10 m AHD)';
+  },
+  // "Vegetation Category 2" -> "Cat 2", "Vegetation Buffer" -> "Buffer".
+  'Bush Fire Prone Land': props => {
+    const v = props.d_Category;
+    if(v == null) return null;
+    return String(v).replace('Vegetation Category ', 'Cat ').replace('Vegetation Buffer', 'Buffer');
+  },
+  'Biodiversity Values': '{BV_Category}',
+  'Flood Planning': '{LAY_CLASS}',
+  'Rail Corridor Protection Zone': '{agency}',
 };
 function formatLabelTemplate(template, props){
   return template.replace(/\{(\w+)\}/g, (_, field)=> props[field] == null ? '' : String(props[field]));
 }
 function labelTextForLayer(layerName, renderer, props){
   if(Object.prototype.hasOwnProperty.call(LAYER_LABEL_TEMPLATES, layerName)){
-    const template = LAYER_LABEL_TEMPLATES[layerName];
-    if(template == null) return null;
-    const text = formatLabelTemplate(template, props).trim();
-    return text || null;
+    const rule = LAYER_LABEL_TEMPLATES[layerName];
+    if(rule == null) return null;
+    const text = typeof rule === 'function' ? rule(props) : formatLabelTemplate(rule, props);
+    const trimmed = text == null ? '' : String(text).trim();
+    return trimmed || null;
   }
   return labelTextFor(renderer, props);
 }
