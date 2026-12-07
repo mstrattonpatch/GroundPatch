@@ -52,6 +52,21 @@
   .field{ margin-bottom:12px; }
   .field:last-child{ margin-bottom:0; }
   .row{ display:flex; gap:8px; }
+  .search-field{ position:relative; }
+  #addressSuggestions{
+    display:none; position:absolute; left:0; right:0; top:100%; z-index:50;
+    background:var(--panel); border:1px solid var(--line);
+    max-height:260px; overflow-y:auto; margin-top:-2px; border-radius:var(--radius);
+    box-shadow:var(--shadow-md); padding:4px;
+  }
+  #addressSuggestions.show{ display:block; }
+  #addressSuggestions .sugg-heading{
+    font-size:9.5px; font-weight:600; color:var(--ink-faint); text-transform:uppercase;
+    letter-spacing:.12em; padding:8px 10px 4px;
+  }
+  #addressSuggestions .sugg-item{ padding:8px 10px; font-size:12.5px; cursor:pointer; border-radius:6px; }
+  #addressSuggestions .sugg-item:hover{ background:var(--moss-soft); }
+  #addressSuggestions .sugg-empty{ padding:8px 10px; font-size:12px; color:var(--ink-soft); font-style:italic; }
   .buffer-control{ margin-bottom:4px; }
   .buffer-control label{ font-size:12.5px; color:var(--ink); display:flex; justify-content:space-between; margin-bottom:6px; }
   .buffer-control label strong{ font-family:'IBM Plex Mono', monospace; font-weight:500; font-size:12px; color:var(--moss); }
@@ -178,7 +193,10 @@
       <div class="field">
         <label class="field-label" for="addressLotInput">Address or Lot/DP</label>
         <div class="row">
-          <input type="text" id="addressLotInput" placeholder="e.g. 203 Rookwood Rd Chullora, or 100/DP789705">
+          <div class="search-field" style="flex:1;">
+            <input type="text" id="addressLotInput" placeholder="e.g. 203 Rookwood Rd Chullora, or 100/DP789705" autocomplete="off">
+            <div id="addressSuggestions"></div>
+          </div>
           <button class="secondary" id="runSearch" style="flex:none;width:auto;padding:9px 16px;">Search</button>
         </div>
       </div>
@@ -605,6 +623,15 @@ async function geocodeAddress(input){
   return { point: feats[0].geometry, matchedAddress };
 }
 
+async function fetchAddressSuggestions(text, limit){
+  const params = new URLSearchParams({ f:'geojson', where: addressWhereClause(text), outFields: ADDR_OUT_FIELDS, returnGeometry:'true', outSR:'4326', resultRecordCount:String(limit || 8) });
+  const gj = await arcgisFetchJSON(withProxy(`${ADDRESS_SEARCH_URL}/10/query?${params.toString()}`));
+  return (gj.features || []).map(f => ({
+    label: [pickField(f.properties,'HOUSENUMBERFIRST'), pickField(f.properties,'ROADSUBURB')].filter(Boolean).join(' '),
+    point: f.geometry
+  }));
+}
+
 async function fetchLotContainingPoint(pointGeom){
   const [lon, lat] = pointGeom.type === 'MultiPoint' ? pointGeom.coordinates[0] : pointGeom.coordinates;
   const params = new URLSearchParams({ f:'geojson', geometry:`${lon},${lat}`, geometryType:'esriGeometryPoint', inSR:'4326', spatialRel:'esriSpatialRelIntersects', outFields:'*', returnGeometry:'true', outSR:'4326', resultRecordCount:'1' });
@@ -641,6 +668,63 @@ document.getElementById('runSearch').addEventListener('click', async ()=>{
   }finally{
     btn.disabled = false; btn.textContent = original;
   }
+});
+
+/* =========================================================
+   Address suggestions dropdown — same pattern as GroundPatch's
+   index.html: fetches candidates as you type, and clicking one
+   resolves straight to its lot (no re-geocoding needed, since the
+   exact point was already returned).
+========================================================= */
+let addressSuggestTimer = null;
+const addressInput = document.getElementById('addressLotInput');
+const suggestBox = document.getElementById('addressSuggestions');
+addressInput.addEventListener('input', ()=>{
+  const text = addressInput.value.trim();
+  clearTimeout(addressSuggestTimer);
+  if(text.length < 3 || looksLikeLotDP(text)){
+    suggestBox.classList.remove('show');
+    suggestBox.innerHTML = '';
+    return;
+  }
+  addressSuggestTimer = setTimeout(async ()=>{
+    try{
+      const matches = await fetchAddressSuggestions(text, 8);
+      if(matches.length === 0){
+        suggestBox.innerHTML = '<div class="sugg-empty">No matches</div>';
+        suggestBox.classList.add('show');
+        return;
+      }
+      suggestBox.innerHTML = '<div class="sugg-heading">Address</div>' + matches.map((m,i)=>`<div class="sugg-item" data-idx="${i}">${escHtml(m.label)}</div>`).join('');
+      suggestBox.classList.add('show');
+      suggestBox.querySelectorAll('.sugg-item').forEach(el=>{
+        el.addEventListener('click', async ()=>{
+          const m = matches[+el.dataset.idx];
+          addressInput.value = m.label;
+          suggestBox.classList.remove('show');
+          const statusEl = document.getElementById('siteStatus');
+          statusEl.innerHTML = '<span class="ok">Loading…</span>';
+          try{
+            const lot = await fetchLotContainingPoint(m.point);
+            loadGeometry(lot.geometry, m.label);
+            statusEl.innerHTML = `<span class="ok">Loaded: ${escHtml(m.label)}</span>`;
+          }catch(err){
+            statusEl.innerHTML = `<span class="err">${escHtml(err.message)}</span>`;
+          }
+        });
+      });
+    }catch(err){
+      console.warn('Address suggestion lookup failed:', err);
+      suggestBox.innerHTML = `<div class="sugg-empty">Couldn't fetch suggestions (${escHtml(err.message)}) — try the Search button instead.</div>`;
+      suggestBox.classList.add('show');
+    }
+  }, 300);
+});
+document.addEventListener('click', e=>{
+  if(!suggestBox.contains(e.target) && e.target !== addressInput) suggestBox.classList.remove('show');
+});
+addressInput.addEventListener('keydown', e=>{
+  if(e.key === 'Escape') suggestBox.classList.remove('show');
 });
 
 /* =========================================================
