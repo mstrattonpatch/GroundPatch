@@ -10,6 +10,9 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Turf.js/6.5.0/turf.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/shpjs/4.0.4/shp.min.js"></script>
+<!-- docx: builds the site statistics Word (.docx) report client-side via
+     Packer.toBlob() - exposes a global `docx`, no bundler needed. -->
+<script src="https://cdn.jsdelivr.net/npm/docx@9.8.1/dist/index.iife.js"></script>
 <style>
   /* Same brand tokens as GroundPatch's index.html, trimmed to only what
      this tool actually uses, for visual consistency with the other tool
@@ -103,7 +106,7 @@
 
   #figurePreview{ flex:1; min-width:0; display:flex; flex-direction:column; background:#DADFD9; }
   #figurePreviewTitleBar{
-    flex:none; background:#fff; border-bottom:1px solid var(--line); padding:14px 20px;
+    flex:none; background:#F5F0ED; border-bottom:1px solid var(--line); padding:14px 20px;
     font-family:var(--sans); font-weight:600; font-size:18px; color:var(--ink);
   }
   #figurePreviewBody{ flex:1; display:flex; min-height:0; }
@@ -118,8 +121,13 @@
     width:calc(460px * var(--ui-scale, 1)); min-width:calc(460px * var(--ui-scale, 1));
     background:#fff; border-left:1px solid var(--line); overflow-y:auto;
     padding:calc(24px * var(--ui-scale, 1)) calc(28px * var(--ui-scale, 1));
+    display:flex; flex-direction:column;
   }
+  /* Side key: cream column matching the Patch brand background. The
+     in-map floating key keeps the white "card on the photo" look above. */
+  #figurePreviewBody:not(.legend-inmap) #figureLegendPanel{ background:#F5F0ED; }
   #figureLegendPanel h4{ font-size:calc(18px * var(--ui-scale, 1)); font-weight:700; letter-spacing:.06em; text-transform:uppercase; color:var(--ink-soft); margin:0 0 18px; }
+  #figureLegendList{ flex:none; }
   .legend-row{ display:flex; align-items:center; gap:calc(12px * var(--ui-scale, 1)); padding:7px 0; font-size:calc(18px * var(--ui-scale, 1)); }
   .legend-row .swatch{ width:calc(30px * var(--ui-scale, 1)); height:calc(30px * var(--ui-scale, 1)); flex:none; border:1.5px solid rgba(0,0,0,.3); }
   .legend-row .legend-label{ flex:1; min-width:0; }
@@ -127,6 +135,11 @@
   .legend-row button.rm:hover{ color:var(--red); }
   .legend-layer-name{ font-size:calc(19px * var(--ui-scale, 1)); font-weight:700; margin:18px 0 6px; }
   .legend-layer-name:first-child{ margin-top:0; }
+  /* Patch logo, pinned to the bottom of the key and centred — matches
+     wherever the legend content ends, with the slack pushed above it. */
+  #figureLegendLogoWrap{ display:none; margin-top:auto; padding-top:calc(20px * var(--ui-scale, 1)); text-align:center; }
+  #figureLegendLogoWrap.show{ display:block; }
+  #figureLegendLogoWrap img{ width:calc(110px * var(--ui-scale, 1)); height:calc(110px * var(--ui-scale, 1)); }
 
   /* Leaflet's built-in scale control, made bigger/thicker to match the
      exported figure's scale bar rather than its default small print, and
@@ -289,6 +302,7 @@
           <option value="side" selected>Side key</option>
           <option value="inmap">In-map key</option>
         </select>
+        <label class="ctx-toggle" style="margin-top:8px;"><input type="checkbox" id="figureLogoToggle" checked> Include Patch logo in key</label>
       </div>
 
       <div>
@@ -304,6 +318,8 @@
 
       <button class="primary" id="downloadPngBtn" style="margin-top:auto;">&#8681; Download PNG</button>
       <div class="status-line" id="exportStatus"></div>
+      <button class="secondary" id="downloadReportBtn" style="margin-top:8px;">&#8681; Generate report (.docx)</button>
+      <div class="status-line" id="reportStatus"></div>
     </div>
 
     <div id="figurePreview">
@@ -313,6 +329,7 @@
         <div id="figureLegendPanel">
           <h4>Legend</h4>
           <div id="figureLegendList" style="font-size:11.5px;color:var(--ink-faint);">Nothing selected for the key yet.</div>
+          <div id="figureLegendLogoWrap"><img id="figureLegendLogoImg" alt="Patch"></div>
         </div>
       </div>
     </div>
@@ -346,6 +363,10 @@ const BASEMAP_URL = 'https://maps.six.nsw.gov.au/arcgis/rest/services/public/NSW
 
 const LOCAL_PROXY = 'https://groundpatch-proxy.maxstratton12.workers.dev/?url=';
 const PROXY_HOSTS = ['spatialportalarcgis.dpie.nsw.gov.au', 'lmbc.nsw.gov.au', 'mapprod2.environment.nsw.gov.au', 'mapprod3.environment.nsw.gov.au', 'maps.six.nsw.gov.au', 'gis.environment.gov.au', 'data.bionet.nsw.gov.au'];
+
+// Patch brand logo, embedded so the figure export/report work fully
+// offline from any Patch asset server - identical asset to index.html's DOCX_LOGO_JPEG_BASE64.
+const PATCH_LOGO_BASE64 = 'data:image/jpeg;base64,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';
 function needsProxy(url){ try{ return PROXY_HOSTS.some(h => new URL(url).hostname.endsWith(h)); }catch(e){ return false; } }
 function withProxy(url){ return needsProxy(url) ? LOCAL_PROXY + encodeURIComponent(url) : url; }
 
@@ -409,6 +430,7 @@ L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Reference/Worl
 let boundaryGeom = null;      // the site itself, WGS84 GeoJSON geometry
 let searchGeom = null;        // boundaryGeom, or buffered if a search buffer is set
 let bufferMetres = 0;
+let siteLabel = '';           // the label passed to loadGeometry() - used by the report
 let boundaryLayer = null;
 let bufferLayer = null;
 
@@ -421,6 +443,7 @@ function loadGeometry(geom, label){
   clearBoundaryLayers();
   boundaryGeom = geom;
   searchGeom = geom;
+  siteLabel = label;
   bufferMetres = 5000;
   document.getElementById('bufferSlider').value = 5000;
   document.getElementById('bufferValue').textContent = '5000 m';
@@ -1534,14 +1557,14 @@ async function exportFigurePng(){
   const canvas = document.getElementById('exportCanvas');
   canvas.width = canvasW; canvas.height = canvasH;
   const ctx = canvas.getContext('2d');
-  ctx.fillStyle = '#FFFFFF'; ctx.fillRect(0,0,canvasW,canvasH);
+  ctx.fillStyle = '#F5F0ED'; ctx.fillRect(0,0,canvasW,canvasH);
 
   const title = document.getElementById('figureTitleInputLive').value || 'Untitled figure';
   ctx.fillStyle = '#1A1C1A'; ctx.font = '600 24px Montserrat, sans-serif'; ctx.textBaseline = 'middle';
   ctx.fillText(title, 24, TITLE_H/2);
   ctx.strokeStyle = '#E6E1DD'; ctx.beginPath(); ctx.moveTo(0,TITLE_H); ctx.lineTo(canvasW,TITLE_H); ctx.stroke();
 
-  ctx.fillStyle = '#EDEAE4'; ctx.fillRect(0, TITLE_H, mapW, mapH);
+  ctx.fillStyle = '#F5F0ED'; ctx.fillRect(0, TITLE_H, mapW, mapH);
 
   function projectToCanvas(lon, lat){
     const [mx, my] = lonLatToMerc(lon, lat);
@@ -1642,17 +1665,30 @@ async function exportFigurePng(){
   ctx.fillText('Source: NSW ePlanning Spatial Viewer (EPI Primary Planning Layers)' + (document.getElementById('figCadastreToggle').checked ? '; NSW Cadastre' : ''), 24, canvasH - FOOTER_H/2);
 
   const items = await buildLegendItems();
+  const includeLogo = document.getElementById('figureLogoToggle').checked;
+  const logoSize = Math.round(110 * uiScale);
+  let logoImg = null;
+  if(includeLogo){
+    try{ logoImg = await loadImage(PATCH_LOGO_BASE64); }
+    catch(err){ warnings.push('Patch logo could not be loaded and was left off the key.'); }
+  }
   if(legendMode === 'side'){
     const legendW = Math.round(LEGEND_W * uiScale);
     const lx = mapW;
-    ctx.fillStyle = '#F4F0EE'; ctx.fillRect(lx, 0, legendW, canvasH);
+    ctx.fillStyle = '#F5F0ED'; ctx.fillRect(lx, 0, legendW, canvasH);
     ctx.strokeStyle = '#E6E1DD'; ctx.beginPath(); ctx.moveTo(lx,0); ctx.lineTo(lx,canvasH); ctx.stroke();
     ctx.fillStyle = '#5A5F5B'; ctx.font = `700 ${20*uiScale}px Montserrat, sans-serif`; ctx.textAlign='left'; ctx.textBaseline='alphabetic';
     ctx.fillText('LEGEND', lx+28*uiScale, TITLE_H+44*uiScale);
-    drawLegendItems(ctx, items, lx+28*uiScale, TITLE_H+76*uiScale, canvasH - FOOTER_H - 10, uiScale);
+    let itemsMaxY = canvasH - FOOTER_H - 10;
+    if(logoImg){
+      const logoY = canvasH - FOOTER_H - 20*uiScale - logoSize;
+      itemsMaxY = Math.min(itemsMaxY, logoY - 16*uiScale);
+      ctx.drawImage(logoImg, lx + (legendW-logoSize)/2, logoY, logoSize, logoSize);
+    }
+    drawLegendItems(ctx, items, lx+28*uiScale, TITLE_H+76*uiScale, itemsMaxY, uiScale);
   }else{
     const boxW = Math.round(420 * uiScale);
-    const boxH = Math.min(estimateLegendHeight(items, uiScale) + 80*uiScale, mapH - 32);
+    const boxH = Math.min(estimateLegendHeight(items, uiScale) + 80*uiScale + (logoImg ? logoSize + 24*uiScale : 0), mapH - 32);
     const boxX = mapW - boxW - 20, boxY = TITLE_H + 20;
     ctx.save();
     ctx.shadowColor = 'rgba(0,0,0,0.25)'; ctx.shadowBlur = 14; ctx.shadowOffsetY = 4;
@@ -1664,7 +1700,13 @@ async function exportFigurePng(){
     ctx.strokeStyle = '#E6E1DD'; ctx.lineWidth = 1; ctx.strokeRect(boxX, boxY, boxW, boxH);
     ctx.fillStyle = '#5A5F5B'; ctx.font = `700 ${20*uiScale}px Montserrat, sans-serif`; ctx.textAlign='left'; ctx.textBaseline='alphabetic';
     ctx.fillText('LEGEND', boxX+24*uiScale, boxY+40*uiScale);
-    drawLegendItems(ctx, items, boxX+24*uiScale, boxY+72*uiScale, boxY+boxH-10, uiScale);
+    let itemsMaxY = boxY+boxH-10;
+    if(logoImg){
+      const logoY = boxY + boxH - 20*uiScale - logoSize;
+      itemsMaxY = Math.min(itemsMaxY, logoY - 16*uiScale);
+      ctx.drawImage(logoImg, boxX + (boxW-logoSize)/2, logoY, logoSize, logoSize);
+    }
+    drawLegendItems(ctx, items, boxX+24*uiScale, boxY+72*uiScale, itemsMaxY, uiScale);
   }
 
   return { canvas, warnings };
@@ -1689,6 +1731,231 @@ document.getElementById('downloadPngBtn').addEventListener('click', async ()=>{
     // rather than a dead button.
     statusEl.innerHTML = `<span class="err">Could not export as PNG (${escHtml(err.message)}).</span>`;
   }
+});
+
+/* =========================================================
+   Patch logo in the key — live preview + export share the same asset
+   and the same "pinned to the bottom, centred" placement; only the
+   on/off toggle and the uiScale sizing differ between them.
+========================================================= */
+document.getElementById('figureLegendLogoImg').src = PATCH_LOGO_BASE64;
+function syncLegendLogoVisibility(){
+  document.getElementById('figureLegendLogoWrap').classList.toggle('show', document.getElementById('figureLogoToggle').checked);
+}
+document.getElementById('figureLogoToggle').addEventListener('change', syncLegendLogoVisibility);
+syncLegendLogoVisibility();
+
+/* =========================================================
+   Word (.docx) site report — for each layer discovered against the
+   search buffer, how much of it (by category, matching the figure's
+   own symbology) falls within the site boundary and separately within
+   the full search buffer. Built the same way GroundPatch's own
+   "Site Constraints Summary Report" (index.html) is, reusing its
+   table/style helpers and Patch logo footer verbatim.
+========================================================= */
+const DOCX_FONT = 'Montserrat';
+const DOCX_SIZE = 16; // half-points -> 8pt
+const DOCX_ROW_SPACING = { before: 120, after: 120 }; // twentieths of a point -> 6pt before/after
+const DOCX_GREEN = 'A3B38C'; // banner row fill
+const DOCX_BEIGE = 'F5F0ED'; // column header row fill - the Patch brand cream
+
+function docxSimpleTable(bannerText, headers, colWidths, rows){
+  const { Table, TableRow, TableCell, Paragraph, TextRun, WidthType, ShadingType } = docx;
+  const tableWidth = colWidths.reduce((a,b)=>a+b, 0);
+  const bannerRow = new TableRow({
+    tableHeader: true,
+    children: [new TableCell({
+      width: { size: tableWidth, type: WidthType.DXA },
+      columnSpan: colWidths.length,
+      shading: { type: ShadingType.CLEAR, color: 'auto', fill: DOCX_GREEN },
+      children: [new Paragraph({ spacing: DOCX_ROW_SPACING, children: [new TextRun({ text: bannerText, bold:true, font:DOCX_FONT, size:DOCX_SIZE })] })],
+    })],
+  });
+  const headerRow = new TableRow({
+    tableHeader: true,
+    children: headers.map((h,i)=> new TableCell({
+      width: { size: colWidths[i], type: WidthType.DXA },
+      shading: { type: ShadingType.CLEAR, color: 'auto', fill: DOCX_BEIGE },
+      children: [new Paragraph({ spacing: DOCX_ROW_SPACING, children: [new TextRun({ text:h, bold:true, font:DOCX_FONT, size:DOCX_SIZE })] })],
+    })),
+  });
+  const dataRows = rows.map(r => new TableRow({
+    children: r.map((v,i)=> new TableCell({
+      width: { size: colWidths[i], type: WidthType.DXA },
+      children: [new Paragraph({ spacing: DOCX_ROW_SPACING, children: [new TextRun({ text: String(v==null?'':v), font:DOCX_FONT, size:DOCX_SIZE })] })],
+    })),
+  }));
+  return new Table({ width: { size: tableWidth, type: WidthType.DXA }, rows: [bannerRow, headerRow, ...dataRows] });
+}
+
+function downloadBlob(filename, content, type){
+  const blob = new Blob([content], { type });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = filename; document.body.appendChild(a); a.click();
+  a.remove();
+  setTimeout(()=> URL.revokeObjectURL(url), 2000);
+}
+
+// Per-feature category key+label, matching the EXACT same renderer field
+// logic computeFeatureStyle()/categoriesFor() use for styling and the
+// legend - so a report row can never name a different category than the
+// one the map/legend show for the same feature.
+function categoryKeyLabelFor(renderer, props){
+  if(!renderer || renderer.type === 'simple') return { key:null, label: (renderer && renderer.label) || 'Present' };
+  if(renderer.type === 'uniqueValue'){
+    const fields = [renderer.field1, renderer.field2, renderer.field3].filter(Boolean);
+    const delim = renderer.fieldDelimiter || ', ';
+    const key = fields.map(f=>props[f]).join(delim);
+    const info = (renderer.uniqueValueInfos||[]).find(i=>i.value===key);
+    return { key, label: info ? (info.label || String(info.value)) : (key || 'Unclassified') };
+  }
+  if(renderer.type === 'classBreaks'){
+    const v = Number(props[renderer.field]);
+    const breaks = renderer.classBreakInfos || [];
+    const idx = breaks.findIndex((b,i)=> v > (i===0?-Infinity:breaks[i-1].classMaxValue) && v <= b.classMaxValue);
+    return { key: idx>=0?String(idx):null, label: idx>=0 ? (breaks[idx].label || String(breaks[idx].classMaxValue)) : 'Unclassified' };
+  }
+  return { key:null, label:'Present' };
+}
+
+// Area (ha) per category present in a feature set - simple per-feature
+// sum (not dissolved), matching the convention index.html's own
+// constraints report already uses for its "CONSTRAINTS ON SITE" table.
+function areaStatsByCategory(renderer, features){
+  const stats = new Map();
+  (features||[]).forEach(f=>{
+    if(!f.geometry || (f.geometry.type !== 'Polygon' && f.geometry.type !== 'MultiPolygon')) return;
+    const { key, label } = categoryKeyLabelFor(renderer, f.properties||{});
+    let areaHa = 0;
+    try{ areaHa = turf.area(f) / 10000; }catch(err){ /* leave as 0 */ }
+    const mapKey = key == null ? label : key;
+    if(!stats.has(mapKey)) stats.set(mapKey, { label, areaHa:0 });
+    stats.get(mapKey).areaHa += areaHa;
+  });
+  return [...stats.values()].sort((a,b)=> b.areaHa - a.areaHa);
+}
+
+async function generatePlanningReportDocx(){
+  if(!boundaryGeom){ alert('Select a site first.'); return; }
+  if(!layerRows.length){ alert('Run "Search planning layers" first.'); return; }
+  if(typeof docx === 'undefined'){ alert('The Word export library did not load — check network access to jsdelivr.'); return; }
+  const { Document, Packer, Paragraph, TextRun, ImageRun, Footer, AlignmentType } = docx;
+
+  let siteHa = 0, bufferHa = 0, centroidStr = 'n/a';
+  try{ siteHa = turf.area(turf.feature(boundaryGeom)) / 10000; }catch(err){}
+  try{ bufferHa = turf.area(turf.feature(searchGeom)) / 10000; }catch(err){}
+  try{ const c = turf.centroid(turf.feature(boundaryGeom)).geometry.coordinates; centroidStr = `${c[1].toFixed(5)}, ${c[0].toFixed(5)}`; }catch(err){}
+
+  const heading = text => new Paragraph({ children:[new TextRun({ text, bold:true, font:DOCX_FONT, size:22 })], spacing:{ before:300, after:120 } });
+  const body = text => new Paragraph({ children:[new TextRun({ text, font:DOCX_FONT, size:DOCX_SIZE })], spacing:{ after:120 } });
+
+  const children = [
+    new Paragraph({ children:[new TextRun({ text:'Planning Figure Site Report', bold:true, font:DOCX_FONT, size:32 })], spacing:{ after:60 } }),
+    new Paragraph({ children:[new TextRun({ text:'Generated by GroundPatch Planning Figures — ' + new Date().toLocaleString(), italics:true, font:DOCX_FONT, size:DOCX_SIZE })], spacing:{ after:300 } }),
+  ];
+
+  children.push(heading('1. Site Details'));
+  children.push(docxSimpleTable('SITE', ['',''], [3200,7266], [
+    ['Site / boundary reference', siteLabel || 'Unlabelled'],
+    ['Approx. site area', siteHa.toFixed(2) + ' ha'],
+    ['Approx. centroid (lat, lon)', centroidStr],
+    ['Search buffer', bufferMetres + ' m'],
+    ['Approx. search area (site + buffer)', bufferHa.toFixed(2) + ' ha'],
+  ]));
+
+  // Fetch every discovered layer once, then derive both the site-clipped
+  // and buffer-clipped category breakdowns from the same downloaded
+  // features (fetchLayerFeatures already queries the full searchGeom
+  // extent, so no second network round-trip is needed for the buffer
+  // figures) - this is also exactly clipFeaturesTo()/effectiveFeatures()'s
+  // own "always clip, vary the target" logic the figure itself uses.
+  const siteRows = [], bufferRows = [], failedLayers = [];
+  for(const r of layerRows){
+    try{
+      const [detail, rawGj] = await Promise.all([fetchLayerDetail(r.id), fetchLayerFeatures(r.id)]);
+      const renderer = detail.drawingInfo && detail.drawingInfo.renderer;
+      const siteFeatures = clipFeaturesTo(rawGj, boundaryGeom).features;
+      const bufferFeatures = clipFeaturesTo(rawGj, searchGeom).features;
+      areaStatsByCategory(renderer, siteFeatures).forEach(c => siteRows.push({ layerName:r.name, label:c.label, areaHa:c.areaHa }));
+      areaStatsByCategory(renderer, bufferFeatures).forEach(c => bufferRows.push({ layerName:r.name, label:c.label, areaHa:c.areaHa }));
+    }catch(err){ failedLayers.push(r.name); }
+  }
+  siteRows.sort((a,b)=> b.areaHa - a.areaHa);
+  bufferRows.sort((a,b)=> b.areaHa - a.areaHa);
+
+  children.push(heading('2. Layers Within the Site Boundary'));
+  if(siteRows.length){
+    children.push(body('Area and percentage of the subject site intersected by each mapped layer/category, largest first.'));
+    children.push(docxSimpleTable('WITHIN SITE BOUNDARY', ['Layer','Class','Area (ha)','% of site'], [3000,3000,2233,2233],
+      siteRows.map(r => [r.layerName, r.label, r.areaHa.toFixed(2), siteHa>0 ? ((r.areaHa/siteHa)*100).toFixed(1)+'%' : 'n/a'])
+    ));
+  } else {
+    children.push(body('No queried polygon layers intersected the subject site.'));
+  }
+
+  children.push(heading('3. Layers Within the Search Buffer' + (bufferMetres>0 ? ` (${bufferMetres}m)` : '')));
+  if(bufferMetres <= 0){
+    children.push(body('No search buffer is set, so this matches section 2 above.'));
+  } else if(bufferRows.length){
+    children.push(body(`Area and percentage of the ${bufferMetres}m search buffer (including the site itself) intersected by each mapped layer/category, largest first.`));
+    children.push(docxSimpleTable('WITHIN SEARCH BUFFER', ['Layer','Class','Area (ha)','% of buffer'], [3000,3000,2233,2233],
+      bufferRows.map(r => [r.layerName, r.label, r.areaHa.toFixed(2), bufferHa>0 ? ((r.areaHa/bufferHa)*100).toFixed(1)+'%' : 'n/a'])
+    ));
+  } else {
+    children.push(body('No queried polygon layers intersected the search buffer.'));
+  }
+
+  if(failedLayers.length){
+    children.push(heading('4. Data Completeness'));
+    children.push(body(`${failedLayers.length} of ${layerRows.length} layer(s) could not be loaded and are missing from this report: ${failedLayers.join(', ')}.`));
+  }
+
+  children.push(new Paragraph({
+    children:[new TextRun({
+      text: 'This report is an automated summary of live NSW ePlanning Spatial Viewer (EPI Primary Planning Layers) data. It is not a planning assessment and does not substitute for review by a qualified planner. All figures should be independently verified before being relied upon. A matching map figure can be produced via "Download PNG" above.',
+      italics:true, font:DOCX_FONT, size:DOCX_SIZE,
+    })],
+    spacing:{ before:200 },
+  }));
+
+  const doc = new Document({
+    styles: { default: { document: { run: { font:DOCX_FONT, size:DOCX_SIZE } } } },
+    sections: [{
+      properties: {
+        page: {
+          size: { width: 11906, height: 16838 }, // A4 portrait
+          margin: { top:720, bottom:720, left:720, right:720 },
+        },
+      },
+      footers: {
+        default: new Footer({
+          children: [new Paragraph({
+            alignment: AlignmentType.RIGHT,
+            children: [new ImageRun({ type:'jpg', data: PATCH_LOGO_BASE64, transformation: { width:50, height:50 } })],
+          })],
+        }),
+      },
+      children,
+    }],
+  });
+
+  const blob = await Packer.toBlob(doc);
+  downloadBlob('planning-report-' + new Date().toISOString().slice(0,10) + '.docx', blob,
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+}
+document.getElementById('downloadReportBtn').addEventListener('click', ()=>{
+  const btn = document.getElementById('downloadReportBtn');
+  const statusEl = document.getElementById('reportStatus');
+  const original = btn.textContent;
+  btn.disabled = true; btn.textContent = 'Generating…'; statusEl.textContent = '';
+  generatePlanningReportDocx().then(()=>{
+    statusEl.innerHTML = '<span class="ok">Downloaded.</span>';
+  }).catch(err=>{
+    statusEl.innerHTML = `<span class="err">Could not generate the report (${escHtml(err.message)}).</span>`;
+  }).finally(()=>{
+    btn.disabled = false; btn.textContent = original;
+  });
 });
 </script>
 </body>
