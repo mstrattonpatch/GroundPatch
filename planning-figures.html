@@ -49,6 +49,11 @@
   .field{ margin-bottom:12px; }
   .field:last-child{ margin-bottom:0; }
   .row{ display:flex; gap:8px; }
+  .buffer-control{ margin-bottom:4px; }
+  .buffer-control label{ font-size:12.5px; color:var(--ink); display:flex; justify-content:space-between; margin-bottom:6px; }
+  .buffer-control label strong{ font-family:'IBM Plex Mono', monospace; font-weight:500; font-size:12px; color:var(--moss); }
+  .buffer-control input[type=range]{ width:100%; }
+  .buffer-control-hint{ font-size:11px; color:var(--ink-faint); margin-top:4px; line-height:1.45; }
   .row > *{ flex:1; min-width:0; }
 
   button{ font-family:inherit; cursor:pointer; border-radius:var(--radius-sm); border:1px solid transparent; font-weight:600; }
@@ -163,12 +168,10 @@
     <section id="bufferSection" class="disabled">
       <h2>2. Search buffer</h2>
       <p class="note">Defaults to a 5km radius so context layers (e.g. nearby infrastructure) have something to show. Use "Clip to site boundary" in the compose step to tighten a layer down to the site itself instead.</p>
-      <div class="field">
-        <label class="field-label" for="bufferInput">Search radius (metres)</label>
-        <div class="row">
-          <input type="number" id="bufferInput" value="5000" min="0" max="10000" step="100">
-          <button class="secondary" id="applyBuffer" style="flex:none;width:auto;padding:9px 16px;">Apply</button>
-        </div>
+      <div class="buffer-control">
+        <label for="bufferSlider"><span>Search radius</span><strong id="bufferValue">5000 m</strong></label>
+        <input type="range" id="bufferSlider" min="0" max="10000" step="100" value="5000">
+        <div class="buffer-control-hint">Moves live as you drag — run "Search planning layers" again afterwards to pick up the new area.</div>
       </div>
     </section>
 
@@ -399,9 +402,10 @@ function loadGeometry(geom, label){
   clearBoundaryLayers();
   boundaryGeom = geom;
   searchGeom = geom;
-  bufferMetres = 0;
-  document.getElementById('bufferInput').value = 5000;
-  applyBufferFromInput(); // actually buffer searchGeom to 5km now, not just show "5000" in the box
+  bufferMetres = 5000;
+  document.getElementById('bufferSlider').value = 5000;
+  document.getElementById('bufferValue').textContent = '5000 m';
+  rebuildSearchBuffer(); // actually buffer searchGeom to 5km now, not just show "5000 m" on the slider
 
   boundaryLayer = L.geoJSON(geom, { style:{ color:'#E81717', weight:2.5, fillColor:'#E81717', fillOpacity:0.08 } }).addTo(map);
   map.fitBounds(boundaryLayer.getBounds(), { padding:[40,40] });
@@ -630,22 +634,30 @@ map.on('click', async e=>{
 // silently did nothing until "Apply" was clicked - that gap is exactly
 // why "clip to site boundary OFF" wasn't showing a 5km extent: searchGeom
 // was still just the unbuffered boundary because Apply had never run.
-function applyBufferFromInput(){
+// Same live-slider convention as GroundPatch's own cadastreBufferSlider:
+// an 'input' listener (fires continuously while dragging, not just on
+// release) recomputes the buffer and redraws its ring on the map
+// straight away - no separate "Apply" step, so the number in the slider
+// is never just a cosmetic value that silently does nothing.
+function rebuildSearchBuffer(){
   if(!boundaryGeom) return;
-  const metres = Math.max(0, Number(document.getElementById('bufferInput').value) || 0);
-  bufferMetres = metres;
   if(bufferLayer){ map.removeLayer(bufferLayer); bufferLayer = null; }
-  if(metres > 0){
-    const buffered = turf.buffer(turf.feature(boundaryGeom), metres/1000, { units:'kilometers', steps:32 });
+  if(bufferMetres > 0){
+    const buffered = turf.buffer(turf.feature(boundaryGeom), bufferMetres/1000, { units:'kilometers', steps:32 });
     searchGeom = buffered.geometry;
     bufferLayer = L.geoJSON(searchGeom, { style:{ color:'#000', weight:1.5, dashArray:'5,4', fill:false } }).addTo(map);
   }else{
     searchGeom = boundaryGeom;
   }
 }
-document.getElementById('applyBuffer').addEventListener('click', ()=>{
-  applyBufferFromInput();
-  document.getElementById('discoveryStatus').innerHTML = '<span class="ok">Buffer updated — run the layer search again to pick up the new area.</span>';
+const rebuildSearchBufferDebounced = debounce(rebuildSearchBuffer, 150);
+
+const bufferSlider = document.getElementById('bufferSlider');
+const bufferValueLabel = document.getElementById('bufferValue');
+bufferSlider.addEventListener('input', ()=>{
+  bufferMetres = +bufferSlider.value;
+  bufferValueLabel.textContent = bufferMetres + ' m';
+  rebuildSearchBufferDebounced();
 });
 
 /* =========================================================
