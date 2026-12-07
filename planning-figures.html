@@ -286,7 +286,6 @@
 
       <div>
         <h3>Context layers</h3>
-        <label class="ctx-toggle"><input type="checkbox" id="figCadastreToggle" checked> Cadastre (lot boundaries)</label>
         <label class="ctx-toggle"><input type="checkbox" id="figBoundaryToggle" checked> Site boundary</label>
         <label class="ctx-toggle" id="figBufferToggleRow" style="display:none;"><input type="checkbox" id="figBufferToggle" checked> Search radius (dashed)</label>
         <label class="ctx-toggle"><input type="checkbox" id="figClipToSiteToggle"> Clip layers to site boundary</label>
@@ -478,7 +477,6 @@ function loadGeometry(geom, label){
   layerRows = [];
   layerDetailCache.clear();
   featureCache.clear();
-  cadastreFeatureCache = null;
   excludedCategories.clear();
 }
 
@@ -887,7 +885,6 @@ bufferSlider.addEventListener('input', ()=>{
 let layerRows = []; // { id, name, count, onMap, inKey }
 let layerDetailCache = new Map();    // layerId -> renderer detail json (drawingInfo.renderer), fetched lazily
 let featureCache = new Map();        // layerId -> downloaded GeoJSON features within searchGeom
-let cadastreFeatureCache = null;     // same, for the Cadastre lot layer
 let excludedCategories = new Map();  // layerId -> Set of category keys removed via the legend's "×" button
 
 // Layers that aren't useful for a planning figure/report and just add
@@ -937,7 +934,6 @@ document.getElementById('runDiscovery').addEventListener('click', async ()=>{
   statusEl.textContent = 'Fetching the EPI layer catalogue…';
   layerDetailCache.clear();
   featureCache.clear();
-  cadastreFeatureCache = null;
   excludedCategories.clear();
   try{
     const catalogue = await fetchEpiLayerCatalogue();
@@ -1049,22 +1045,6 @@ async function fetchLayerFeatures(id){
   }));
   featureCache.set(id, gj);
   return gj;
-}
-
-// Cadastre is always fetched within its own fixed 300m radius, independent
-// of the adjustable EPI search radius - lot-boundary context is only ever
-// useful at a tight local scale, not wanted out to a 5km search. The
-// figCadastreToggle checkbox still controls whether it's shown at all.
-const CADASTRE_RADIUS_M = 300;
-async function fetchCadastreFeatures(){
-  if(cadastreFeatureCache) return cadastreFeatureCache;
-  const cadastreGeom = turf.buffer(turf.feature(boundaryGeom), CADASTRE_RADIUS_M/1000, { units:'kilometers', steps:32 }).geometry;
-  cadastreFeatureCache = await postQueryGeoJSON(`${CADASTRE_URL}/${CADASTRE_LOT_ID}/query`, new URLSearchParams({
-    f:'geojson', where:'1=1', geometry: JSON.stringify(toEsriRings(cadastreGeom)),
-    geometryType:'esriGeometryPolygon', inSR:'4326', outSR:'4326',
-    spatialRel:'esriSpatialRelIntersects', outFields:'*', returnGeometry:'true'
-  }));
-  return cadastreFeatureCache;
 }
 
 function esriRgb(c){ if(!c || c.length < 3) return 'rgb(150,150,150)'; return `rgb(${c[0]},${c[1]},${c[2]})`; }
@@ -1261,7 +1241,6 @@ function niceScaleBarMetres(targetM){
 let figureMap = null;
 let figureZoomControl = null;
 let figureBasemapTileLayer = null, figureBasemapOverlay = null;
-let figureCadastreLayer = null;
 let figureBoundaryLayer = null, figureBufferLayer = null;
 let figureLabelMarkers = [];
 let scaleLocked = false, lockedScale = null;
@@ -1414,20 +1393,6 @@ document.getElementById('figureUiScaleSlider').addEventListener('input', ()=>{
   document.getElementById('figurePreviewBody').style.setProperty('--ui-scale', factor);
   setTimeout(()=> figureMap && figureMap.invalidateSize(), 0);
 });
-
-async function renderCadastreLayer(){
-  if(figureCadastreLayer){ figureMap.removeLayer(figureCadastreLayer); figureCadastreLayer = null; }
-  if(!document.getElementById('figCadastreToggle').checked) return;
-  try{
-    const gj = await fetchCadastreFeatures();
-    figureCadastreLayer = L.geoJSON(gj, { style:{ color:'#FFAA00', weight:1, fill:false } }).addTo(figureMap);
-    bringBoundaryToFront();
-  }catch(err){
-    console.warn('Cadastre render failed:', err);
-    document.getElementById('exportStatus').innerHTML = `<span class="err">Could not load Cadastre: ${escHtml(err.message)}</span>`;
-  }
-}
-document.getElementById('figCadastreToggle').addEventListener('change', renderCadastreLayer);
 
 // Shared by the main site-selection map (visible before "Compose figure"
 // is ever clicked) and the figure compose preview - a layer toggled on
@@ -1597,7 +1562,7 @@ document.getElementById('composeFigureBtn').addEventListener('click', async ()=>
   });
 
   redrawFigureVectors();
-  await Promise.all([renderCadastreLayer(), renderEpiLayers()]);
+  await renderEpiLayers();
   await renderFigureLegendPanel();
 });
 
@@ -1835,14 +1800,6 @@ async function exportFigurePng(){
     }catch(err){ warnings.push('Base map could not be loaded and was left off the figure.'); }
   }
 
-  if(document.getElementById('figCadastreToggle').checked){
-    try{
-      const gj = await fetchCadastreFeatures();
-      const outlineOnlyRenderer = { type:'simple', symbol:{ color:[0,0,0,0], outline:{ color:[255,170,0,255], width:1 } } };
-      drawGeoJSONFeatures(ctx, gj, outlineOnlyRenderer, new Set(), 1, projectToCanvas);
-    }catch(err){ warnings.push('Cadastre could not be loaded and was left off the figure.'); }
-  }
-
   for(const r of layerRows.filter(x=>x.onMap)){
     try{
       const [detail, rawGj] = await Promise.all([fetchLayerDetail(r.id), fetchLayerFeatures(r.id)]);
@@ -1890,7 +1847,7 @@ async function exportFigurePng(){
   ctx.restore();
 
   ctx.fillStyle = '#5A5F5B'; ctx.font = '400 11px Montserrat, sans-serif'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
-  ctx.fillText('Source: NSW ePlanning Spatial Viewer (EPI Primary Planning Layers)' + (document.getElementById('figCadastreToggle').checked ? '; NSW Cadastre' : ''), 24, canvasH - FOOTER_H/2);
+  ctx.fillText('Source: NSW ePlanning Spatial Viewer (EPI Primary Planning Layers)', 24, canvasH - FOOTER_H/2);
 
   const items = await buildLegendItems();
   const includeLogo = document.getElementById('figureLogoToggle').checked;
