@@ -286,6 +286,7 @@
 
       <div>
         <h3>Context layers</h3>
+        <label class="ctx-toggle"><input type="checkbox" id="figLabelsToggle" checked> Category labels on map</label>
         <label class="ctx-toggle"><input type="checkbox" id="figBoundaryToggle" checked> Site boundary</label>
         <label class="ctx-toggle" id="figBufferToggleRow" style="display:none;"><input type="checkbox" id="figBufferToggle" checked> Search radius (dashed)</label>
         <label class="ctx-toggle"><input type="checkbox" id="figClipToSiteToggle"> Clip layers to site boundary</label>
@@ -1372,6 +1373,7 @@ function redrawFigureVectors(){
   }
   renderFigureLegendPanel();
 }
+document.getElementById('figLabelsToggle').addEventListener('change', refreshVisibleLayers);
 document.getElementById('figBoundaryToggle').addEventListener('change', redrawFigureVectors);
 document.getElementById('figBufferToggle').addEventListener('change', redrawFigureVectors);
 document.getElementById('boundaryColorSelect').addEventListener('change', redrawFigureVectors);
@@ -1423,11 +1425,13 @@ async function renderEpiLayersOn(targetMap, groupHolder, markers, afterRender){
         }
       }).addTo(group);
 
-      gj.features.forEach(f=>{
-        const style = computeFeatureStyle(renderer, f.properties||{}, excluded, 1);
-        if(style.skip) return;
-        addLabelMarker(targetMap, markers, f.geometry, labelTextFor(renderer, f.properties||{}));
-      });
+      if(document.getElementById('figLabelsToggle').checked){
+        gj.features.forEach(f=>{
+          const style = computeFeatureStyle(renderer, f.properties||{}, excluded, 1);
+          if(style.skip) return;
+          addLabelMarker(targetMap, markers, f.geometry, labelTextFor(renderer, f.properties||{}));
+        });
+      }
     }catch(err){
       console.warn(`Could not render layer ${r.name} (${r.id}):`, err);
       document.getElementById('exportStatus').innerHTML = `<span class="err">Could not load ${escHtml(r.name)}: ${escHtml(err.message)}</span>`;
@@ -1807,7 +1811,9 @@ async function exportFigurePng(){
       const excluded = excludedCategories.get(r.id) || new Set();
       const gj = effectiveFeatures(rawGj);
       drawGeoJSONFeatures(ctx, gj, renderer, excluded, transparency, projectToCanvas);
-      drawFeatureLabels(ctx, gj, renderer, excluded, projectToCanvas);
+      if(document.getElementById('figLabelsToggle').checked){
+        drawFeatureLabels(ctx, gj, renderer, excluded, projectToCanvas);
+      }
     }catch(err){ warnings.push(`${r.name} could not be loaded and was left off the figure.`); }
   }
 
