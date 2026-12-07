@@ -890,9 +890,16 @@ let featureCache = new Map();        // layerId -> downloaded GeoJSON features w
 let cadastreFeatureCache = null;     // same, for the Cadastre lot layer
 let excludedCategories = new Map();  // layerId -> Set of category keys removed via the legend's "×" button
 
+// Layers that aren't useful for a planning figure/report and just add
+// clutter to the discovered-layer list - excluded by name rather than
+// drawn and then left off by default, so they never show up at all.
+const EXCLUDED_EPI_LAYER_NAMES = new Set(['Land Application', 'Land Reservation Acquisition']);
+
 async function fetchEpiLayerCatalogue(){
   const json = await arcgisFetchJSON(withProxy(`${EPI_URL}/layers?f=json`));
-  return (json.layers || []).filter(l => !l.subLayerIds || l.subLayerIds.length === 0);
+  return (json.layers || [])
+    .filter(l => !l.subLayerIds || l.subLayerIds.length === 0)
+    .filter(l => !EXCLUDED_EPI_LAYER_NAMES.has(l.name));
 }
 
 async function countIntersects(layerId, geom){
