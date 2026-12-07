@@ -211,8 +211,8 @@
 
     <section id="layersSection" class="disabled">
       <h2>4. Choose layers</h2>
-      <p class="note">"Map" draws the layer; "Key" adds it to the figure's legend &mdash; independent, so you can show a layer for context without cluttering the key, or vice versa. The key only lists the specific categories actually present at this site (e.g. just the one FSR band that applies here), not the layer's whole statewide legend.</p>
-      <div class="col-heads"><span class="lr-name">Layer</span><span class="chk-head">Map</span><span class="chk-head">Key</span></div>
+      <p class="note">Turn a layer on to draw it on the map and add it to the figure's legend. The key only lists the specific categories actually present at this site (e.g. just the one FSR band that applies here), not the layer's whole statewide legend.</p>
+      <div class="col-heads"><span class="lr-name">Layer</span><span class="chk-head">On</span></div>
       <div class="layer-table" id="layerList"></div>
     </section>
 
@@ -790,8 +790,7 @@ function renderLayerList(){
     <div class="layer-row${r.count===0?' empty-row':''}" data-id="${r.id}">
       <span class="lr-name" title="${escHtml(r.name)}">${escHtml(r.name)}</span>
       <span class="lr-count">${r.count}</span>
-      <label class="chk"><input type="checkbox" data-role="onMap" ${r.onMap?'checked':''}></label>
-      <label class="chk"><input type="checkbox" data-role="inKey" ${r.inKey?'checked':''}></label>
+      <label class="chk"><input type="checkbox" data-role="on" ${r.onMap?'checked':''}></label>
     </div>`;
   let html = '';
   if(found.length) html += `<div class="layer-group-head">Found at this site</div>` + found.map(rowHtml).join('');
@@ -799,12 +798,13 @@ function renderLayerList(){
   el.innerHTML = html;
   el.querySelectorAll('.layer-row').forEach(row=>{
     const id = Number(row.dataset.id);
-    row.querySelector('[data-role=onMap]').addEventListener('change', e=>{
-      layerRows.find(r=>r.id===id).onMap = e.target.checked;
-      refreshFigureIfOpen();
-    });
-    row.querySelector('[data-role=inKey]').addEventListener('change', e=>{
-      layerRows.find(r=>r.id===id).inKey = e.target.checked;
+    // A single on/off toggle drives both onMap and inKey together - the
+    // figure's rendering and legend code still key off those two flags
+    // separately, this just keeps them in lockstep from one checkbox.
+    row.querySelector('[data-role=on]').addEventListener('change', e=>{
+      const r = layerRows.find(r=>r.id===id);
+      r.onMap = e.target.checked;
+      r.inKey = e.target.checked;
       refreshFigureIfOpen();
     });
   });
