@@ -184,6 +184,14 @@
       </div>
       <div class="field">
         <button class="secondary" id="toggleSelectLot">Click a lot on the map instead</button>
+        <label class="ctx-toggle" style="margin-top:6px;"><input type="checkbox" id="selectLotMultiToggle"> Select multiple lots (combine into one boundary)</label>
+        <div id="selectLotMultiPanel" style="display:none;margin-top:8px;">
+          <div id="selectLotMultiList" style="font-size:11.5px;color:var(--ink-faint);margin-bottom:6px;">No lots selected yet — click lots on the map to add them.</div>
+          <div class="row" style="gap:8px;">
+            <button class="primary" id="useMultiLotBoundaryBtn" style="flex:1;margin:0;" disabled>Use selected lots as boundary</button>
+            <button class="secondary" id="clearMultiLotBtn" style="flex:none;width:auto;padding:9px 14px;margin:0;">Clear</button>
+          </div>
+        </div>
       </div>
       <div class="field">
         <label class="field-label" for="boundaryFileInput">Or upload a boundary (.zip shapefile / .kml / .geojson)</label>
@@ -194,10 +202,10 @@
 
     <section id="bufferSection" class="disabled">
       <h2>2. Search buffer</h2>
-      <p class="note">Defaults to a 5km radius so context layers (e.g. nearby infrastructure) have something to show. Use "Clip to site boundary" in the compose step to tighten a layer down to the site itself instead.</p>
+      <p class="note">Defaults to a 2.5km radius so context layers (e.g. nearby infrastructure) have something to show. Use "Clip to site boundary" in the compose step to tighten a layer down to the site itself instead.</p>
       <div class="buffer-control">
-        <label for="bufferSlider"><span>Search radius</span><strong id="bufferValue">5000 m</strong></label>
-        <input type="range" id="bufferSlider" min="0" max="10000" step="100" value="5000">
+        <label for="bufferSlider"><span>Search radius</span><strong id="bufferValue">2500 m</strong></label>
+        <input type="range" id="bufferSlider" min="0" max="2500" step="250" value="2500">
         <div class="buffer-control-hint">Moves live as you drag — run "Search planning layers" again afterwards to pick up the new area.</div>
       </div>
     </section>
@@ -214,6 +222,8 @@
       <p class="note">Turn a layer on to draw it on the map and add it to the figure's legend. The key only lists the specific categories actually present at this site (e.g. just the one FSR band that applies here), not the layer's whole statewide legend.</p>
       <div class="col-heads"><span class="lr-name">Layer</span><span class="chk-head">On</span></div>
       <div class="layer-table" id="layerList"></div>
+      <button class="secondary" id="downloadReportBtn" style="margin-top:10px;">&#8681; Generate report (.docx)</button>
+      <div class="status-line" id="reportStatus"></div>
     </section>
 
     <section id="figureSection" class="disabled">
@@ -318,8 +328,6 @@
 
       <button class="primary" id="downloadPngBtn" style="margin-top:auto;">&#8681; Download PNG</button>
       <div class="status-line" id="exportStatus"></div>
-      <button class="secondary" id="downloadReportBtn" style="margin-top:8px;">&#8681; Generate report (.docx)</button>
-      <div class="status-line" id="reportStatus"></div>
     </div>
 
     <div id="figurePreview">
@@ -450,9 +458,9 @@ function loadGeometry(geom, label){
   boundaryGeom = geom;
   searchGeom = geom;
   siteLabel = label;
-  bufferMetres = 5000;
-  document.getElementById('bufferSlider').value = 5000;
-  document.getElementById('bufferValue').textContent = '5000 m';
+  bufferMetres = 2500;
+  document.getElementById('bufferSlider').value = 2500;
+  document.getElementById('bufferValue').textContent = '2500 m';
   rebuildSearchBuffer(); // actually buffer searchGeom to 5km now, not just show "5000 m" on the slider
 
   boundaryLayer = L.geoJSON(geom, { style:{ color:'#E81717', weight:2.5, fillColor:'#E81717', fillOpacity:0.08 } }).addTo(map);
@@ -607,7 +615,7 @@ async function fetchLotContainingPoint(pointGeom){
   const props = feats[0].properties;
   const lot = props.lotnumber, section = props.sectionnumber, plan = props.plannumber || props.planlabel;
   const label = [lot, section ? ('Sec '+section) : null, plan].filter(Boolean).join('/') || props.planlabel || 'Lot';
-  return { geometry: feats[0].geometry, label };
+  return { geometry: feats[0].geometry, properties: props, label };
 }
 
 document.getElementById('runSearch').addEventListener('click', async ()=>{
@@ -639,20 +647,177 @@ document.getElementById('runSearch').addEventListener('click', async ()=>{
 /* =========================================================
    Select site by clicking a lot — same pattern as GroundPatch's
    "select a lot" mode (point-in-lot lookup via Cadastre, confirmed
-   before it becomes the site).
+   before it becomes the site), plus the same two extras GroundPatch
+   has: every lot boundary in view is drawn once you're zoomed in
+   enough to click one accurately, and a multi-select mode that
+   combines several clicked lots into one boundary.
 ========================================================= */
 let selectLotActive = false;
 let selectLotPreviewLayer = null;
+let selectLotMultiMode = false;
+let cadastreExtentLayer = null;
+// planlabel -> { feature, layer, labelMarker, label } - kept on the map
+// (not cleared between clicks the way the single-lot preview is) until
+// toggled off again, the whole selection is cleared, or it's combined
+// into the site boundary.
+const selectedLots = new Map();
+
+// NSW's own spatial viewer stops drawing lot boundaries once the view is
+// zoomed out past roughly 1:30,000 - a suburb's worth of parcels isn't
+// legible at that scale and querying all of them on every pan would be
+// slow for no benefit. Matches index.html's own CADASTRE_EXTENT_MIN_ZOOM.
+const CADASTRE_EXTENT_MIN_ZOOM = 13;
+
+function clearCadastreExtentLayer(){
+  if(cadastreExtentLayer){ map.removeLayer(cadastreExtentLayer); cadastreExtentLayer = null; }
+}
+
+// Draws every lot boundary visible in the current view the moment "select
+// a lot" mode turns on - no click needed first - and re-runs (debounced)
+// on every pan/zoom while it stays on, so you can actually see which lot
+// you're about to click rather than clicking blind.
+async function fetchCadastreExtentLots(){
+  if(!selectLotActive) return;
+  const statusEl = document.getElementById('siteStatus');
+  if(map.getZoom() < CADASTRE_EXTENT_MIN_ZOOM){
+    clearCadastreExtentLayer();
+    statusEl.textContent = 'Zoom in further to see lot boundaries.';
+    return;
+  }
+  if(statusEl.textContent === 'Zoom in further to see lot boundaries.') statusEl.textContent = '';
+  const b = map.getBounds();
+  const params = new URLSearchParams({
+    f:'geojson', geometry:`${b.getWest()},${b.getSouth()},${b.getEast()},${b.getNorth()}`,
+    geometryType:'esriGeometryEnvelope', inSR:'4326', spatialRel:'esriSpatialRelIntersects',
+    outFields:'*', returnGeometry:'true', outSR:'4326', resultRecordCount:'2000'
+  });
+  try{
+    const gj = await arcgisFetchJSON(withProxy(`${CADASTRE_URL}/${CADASTRE_LOT_ID}/query?${params.toString()}`));
+    if(!selectLotActive) return; // toggled off while the request was in flight
+    clearCadastreExtentLayer();
+    cadastreExtentLayer = L.geoJSON(gj, { interactive:false, style:{ color:'#FFAA00', weight:1.5, fillOpacity:0 } }).addTo(map);
+  }catch(err){
+    if(!selectLotActive) return;
+    statusEl.innerHTML = `<span class="err">Couldn't load lot boundaries: ${escHtml(err.message)}</span>`;
+  }
+}
+const fetchCadastreExtentLotsDebounced = debounce(fetchCadastreExtentLots, 400);
+
+function updateMultiLotPanel(){
+  const listEl = document.getElementById('selectLotMultiList');
+  const useBtn = document.getElementById('useMultiLotBoundaryBtn');
+  if(selectedLots.size === 0){
+    listEl.textContent = 'No lots selected yet — click lots on the map to add them.';
+    useBtn.disabled = true;
+    useBtn.textContent = 'Use selected lots as boundary';
+  }else{
+    listEl.textContent = Array.from(selectedLots.values()).map(en => en.label).join(', ');
+    useBtn.disabled = false;
+    useBtn.textContent = `Use ${selectedLots.size} selected lot${selectedLots.size > 1 ? 's' : ''} as boundary`;
+  }
+}
+function clearMultiLotSelection(){
+  for(const entry of selectedLots.values()){
+    map.removeLayer(entry.layer);
+    map.removeLayer(entry.labelMarker);
+  }
+  selectedLots.clear();
+  updateMultiLotPanel();
+}
+function polygonCoordsOf(geom){
+  if(geom.type === 'Polygon') return [geom.coordinates];
+  if(geom.type === 'MultiPolygon') return geom.coordinates;
+  return [];
+}
+
+// Each click toggles one lot in or out of the running selection (clicking
+// an already-selected lot removes it again), so several lots can be
+// clicked in a row without an interruption after each one.
+async function toggleMultiLotSelection(e){
+  const statusEl = document.getElementById('siteStatus');
+  statusEl.textContent = 'Finding the lot under that point…';
+  try{
+    const result = await fetchLotContainingPoint({ type:'Point', coordinates:[e.latlng.lng, e.latlng.lat] });
+    statusEl.textContent = '';
+    let labelLatLng = e.latlng;
+    try{
+      const onFeature = turf.pointOnFeature(result.geometry);
+      const [lon, lat] = onFeature.geometry.coordinates;
+      labelLatLng = L.latLng(lat, lon);
+    }catch(err){ /* fall back to the click point */ }
+    // Keyed on the lot's own point-on-feature (not planlabel, which this
+    // NSW service can return unreliably for attribute lookups) so a
+    // different lot can never be mistaken for "already selected".
+    const key = `${labelLatLng.lng.toFixed(6)},${labelLatLng.lat.toFixed(6)}`;
+    if(selectedLots.has(key)){
+      const entry = selectedLots.get(key);
+      map.removeLayer(entry.layer);
+      map.removeLayer(entry.labelMarker);
+      selectedLots.delete(key);
+    }else{
+      const feature = { type:'Feature', properties: result.properties, geometry: result.geometry };
+      const layer = L.geoJSON(feature.geometry, { style:{ color:'#FFAA00', weight:2.5, fillColor:'#FFAA00', fillOpacity:0.18 } }).addTo(map);
+      const labelMarker = L.marker(labelLatLng, { icon: L.divIcon({ className:'', html:'', iconSize:[0,0] }), interactive:false }).addTo(map);
+      labelMarker.bindTooltip(result.label || 'Lot', { permanent:true, direction:'center', className:'lot-label-tooltip' }).openTooltip();
+      selectedLots.set(key, { feature, layer, labelMarker, label: result.label || 'Lot' });
+    }
+    updateMultiLotPanel();
+  }catch(err){
+    statusEl.innerHTML = `<span class="err">${escHtml(err.message)}</span>`;
+  }
+}
+
 function setSelectLotActive(on){
   selectLotActive = on;
   document.getElementById('toggleSelectLot').classList.toggle('on', on);
   document.getElementById('selectLotBanner').classList.toggle('show', on);
-  if(!on && selectLotPreviewLayer){ map.removeLayer(selectLotPreviewLayer); selectLotPreviewLayer = null; }
+  if(on){
+    map.on('moveend zoomend', fetchCadastreExtentLotsDebounced);
+    fetchCadastreExtentLots();
+  }else{
+    map.off('moveend zoomend', fetchCadastreExtentLotsDebounced);
+    clearCadastreExtentLayer();
+    clearMultiLotSelection();
+    if(selectLotPreviewLayer){ map.removeLayer(selectLotPreviewLayer); selectLotPreviewLayer = null; }
+  }
 }
 document.getElementById('toggleSelectLot').addEventListener('click', ()=> setSelectLotActive(!selectLotActive));
 
+document.getElementById('selectLotMultiToggle').addEventListener('change', e=>{
+  selectLotMultiMode = e.target.checked;
+  document.getElementById('selectLotMultiPanel').style.display = selectLotMultiMode ? '' : 'none';
+  if(selectLotPreviewLayer){ map.removeLayer(selectLotPreviewLayer); selectLotPreviewLayer = null; }
+  clearMultiLotSelection();
+  document.getElementById('siteStatus').textContent = '';
+});
+document.getElementById('clearMultiLotBtn').addEventListener('click', clearMultiLotSelection);
+document.getElementById('useMultiLotBoundaryBtn').addEventListener('click', ()=>{
+  if(selectedLots.size === 0) return;
+  const entries = Array.from(selectedLots.values());
+  const labels = entries.map(en => en.label);
+  let unionedGeom = null;
+  try{
+    let acc = entries[0].feature;
+    for(let i = 1; i < entries.length; i++) acc = turf.union(acc, entries[i].feature);
+    unionedGeom = acc.geometry;
+  }catch(err){
+    // turf.union can choke on near-duplicate shared boundary vertices
+    // between adjacent lots - fall back to a plain MultiPolygon instead
+    // of blocking on it. Every selected lot is still represented, and
+    // the app's buffer/area logic works fine on a MultiPolygon either way.
+    console.warn('[select lot] turf.union failed, falling back to a plain MultiPolygon:', err);
+    unionedGeom = { type:'MultiPolygon', coordinates: entries.flatMap(en => polygonCoordsOf(en.feature.geometry)) };
+  }
+  const label = entries.length === 1 ? (labels[0] || 'Selected lot') : `${entries.length} lots (${labels.join(', ')})`;
+  loadGeometry(unionedGeom, label);
+  clearMultiLotSelection();
+  map.closePopup();
+  setSelectLotActive(false);
+});
+
 map.on('click', async e=>{
   if(!selectLotActive) return;
+  if(selectLotMultiMode) return toggleMultiLotSelection(e);
   const statusEl = document.getElementById('siteStatus');
   statusEl.textContent = 'Finding the lot under that point…';
   try{
@@ -694,8 +859,13 @@ function rebuildSearchBuffer(){
     const buffered = turf.buffer(turf.feature(boundaryGeom), bufferMetres/1000, { units:'kilometers', steps:32 });
     searchGeom = buffered.geometry;
     bufferLayer = L.geoJSON(searchGeom, { style:{ color:'#000', weight:3, dashArray:'5,4', fill:false } }).addTo(map);
+    // Same behaviour as GroundPatch's own assessment-buffer slider - the
+    // map zooms/pans to keep the whole buffer in view live as it's dragged,
+    // rather than leaving the view fixed on just the (much smaller) site.
+    map.fitBounds(bufferLayer.getBounds(), { padding:[20,20] });
   }else{
     searchGeom = boundaryGeom;
+    if(boundaryLayer) map.fitBounds(boundaryLayer.getBounds(), { padding:[40,40] });
   }
 }
 const rebuildSearchBufferDebounced = debounce(rebuildSearchBuffer, 150);
