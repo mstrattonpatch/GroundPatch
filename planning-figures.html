@@ -115,6 +115,7 @@
 
   .leaflet-popup-content{ font-family:var(--sans); font-size:12.5px; }
   .lot-label-tooltip{ background:none; border:none; box-shadow:none; font-weight:700; font-size:11px; color:#1A1C1A; text-shadow:0 0 3px #fff, 0 0 3px #fff, 0 0 3px #fff; }
+  .poly-label-tooltip{ background:none; border:none; box-shadow:none; font-weight:700; font-size:11px; color:#1A1C1A; text-shadow:0 0 3px #fff, 0 0 3px #fff, 0 0 3px #fff, 0 0 3px #fff; pointer-events:none; }
 
   .select-lot-banner{
     position:absolute; top:14px; left:50%; transform:translateX(-50%); z-index:1000;
@@ -853,6 +854,52 @@ function categoriesFor(renderer, features){
   return [];
 }
 
+// The inline map label for a feature — reads the SAME field(s) and the
+// SAME renderer that pick its fill colour, so the text drawn on the
+// polygon can never name a different category than the one it's
+// actually coloured as. Unique-value layers (zoning, etc.) get the
+// short code (e.g. "E4") the way the Spatial Viewer itself labels
+// them; class-breaks layers (FSR, HOB, lot size) get the break's own
+// range label, since there's no shorter code to fall back to.
+function labelTextFor(renderer, props){
+  if(!renderer || renderer.type === 'simple') return null;
+  if(renderer.type === 'uniqueValue'){
+    const fields = [renderer.field1, renderer.field2, renderer.field3].filter(Boolean);
+    const delim = renderer.fieldDelimiter || ', ';
+    const key = fields.map(f=>props[f]).join(delim);
+    const info = (renderer.uniqueValueInfos||[]).find(i=>i.value===key);
+    return info ? String(info.value) : (key || null);
+  }
+  if(renderer.type === 'classBreaks'){
+    const v = Number(props[renderer.field]);
+    const breaks = renderer.classBreakInfos || [];
+    const idx = breaks.findIndex((b,i)=> v > (i===0?-Infinity:breaks[i-1].classMaxValue) && v <= b.classMaxValue);
+    return idx >= 0 ? (breaks[idx].label || String(breaks[idx].classMaxValue)) : null;
+  }
+  return null;
+}
+
+// Clips each feature to searchGeom (the site, or the site+buffer when
+// one's set) so a parcel-sized zoning/FSR polygon doesn't spill out
+// past the area actually being reported on. A clip failure (self-
+// intersecting source geometry, which real cadastral/zoning data
+// occasionally has) falls back to the unclipped shape rather than
+// silently dropping the feature from the figure.
+function clipFeaturesToSearchGeom(gj){
+  const siteFeature = turf.feature(searchGeom);
+  const clipped = [];
+  (gj.features||[]).forEach(f=>{
+    if(!f.geometry) return;
+    try{
+      const result = turf.intersect(turf.feature(f.geometry), siteFeature);
+      if(result) clipped.push({ type:'Feature', properties: f.properties, geometry: result.geometry });
+    }catch(err){
+      clipped.push(f);
+    }
+  });
+  return { type:'FeatureCollection', features: clipped };
+}
+
 /* =========================================================
    Figure composer — a live, zoomable Leaflet map for framing (its own
    scale bar updates natively as you zoom, matching how QGIS/ArcGIS
@@ -893,8 +940,32 @@ let figureZoomControl = null;
 let figureBasemapTileLayer = null, figureBasemapOverlay = null;
 let figureEpiLayerGroup = null, figureCadastreLayer = null;
 let figureBoundaryLayer = null, figureBufferLayer = null;
+let figureLabelMarkers = [];
 let scaleLocked = false, lockedScale = null;
 let figureBasemapChoice = 'none';
+
+// Boundary/buffer are redrawn after every Cadastre/EPI re-render so the
+// site outline always sits above the planning layers, whatever order
+// those happened to be toggled in.
+function bringBoundaryToFront(){
+  if(figureBoundaryLayer) figureBoundaryLayer.bringToFront();
+  if(figureBufferLayer) figureBufferLayer.bringToFront();
+}
+
+function clearFigureLabels(){
+  figureLabelMarkers.forEach(m=> figureMap.removeLayer(m));
+  figureLabelMarkers = [];
+}
+function addFigureLabel(geometry, text){
+  if(!text) return;
+  let lon, lat;
+  try{ [lon, lat] = turf.pointOnFeature(turf.feature(geometry)).geometry.coordinates; }
+  catch(err){ return; }
+  const marker = L.marker([lat, lon], { icon: L.divIcon({ className:'', html:'', iconSize:[0,0] }), interactive:false });
+  marker.addTo(figureMap);
+  marker.bindTooltip(text, { permanent:true, direction:'center', className:'poly-label-tooltip' }).openTooltip();
+  figureLabelMarkers.push(marker);
+}
 
 const FIGURE_TILE_BASEMAPS = {
   imagery: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
@@ -993,6 +1064,7 @@ async function renderCadastreLayer(){
   try{
     const gj = await fetchCadastreFeatures();
     figureCadastreLayer = L.geoJSON(gj, { style:{ color:'#FFAA00', weight:1, fill:false } }).addTo(figureMap);
+    bringBoundaryToFront();
   }catch(err){
     console.warn('Cadastre render failed:', err);
     document.getElementById('exportStatus').innerHTML = `<span class="err">Could not load Cadastre: ${escHtml(err.message)}</span>`;
@@ -1002,14 +1074,19 @@ document.getElementById('figCadastreToggle').addEventListener('change', renderCa
 
 async function renderEpiLayers(){
   if(figureEpiLayerGroup){ figureMap.removeLayer(figureEpiLayerGroup); figureEpiLayerGroup = null; }
+  clearFigureLabels();
   const mapLayers = layerRows.filter(r=>r.onMap);
   if(!mapLayers.length) return;
   const group = L.layerGroup();
   for(const r of mapLayers){
     try{
-      const [detail, gj] = await Promise.all([fetchLayerDetail(r.id), fetchLayerFeatures(r.id)]);
+      const [detail, rawGj] = await Promise.all([fetchLayerDetail(r.id), fetchLayerFeatures(r.id)]);
       const renderer = detail.drawingInfo && detail.drawingInfo.renderer;
       const excluded = excludedCategories.get(r.id) || new Set();
+      // Clipped to the search area (site, or site+buffer) so a parcel-
+      // sized planning polygon doesn't spill past the area being
+      // reported on - matches what you flagged in the screenshot.
+      const gj = clipFeaturesToSearchGeom(rawGj);
       const styler = stylerFor(renderer, excluded);
       L.geoJSON(gj, {
         style: styler,
@@ -1018,12 +1095,19 @@ async function renderEpiLayers(){
           return L.circleMarker(latlng, { radius:5, color:s.color, weight:s.weight, fillColor:s.fillColor, fillOpacity:s.fillOpacity });
         }
       }).addTo(group);
+
+      gj.features.forEach(f=>{
+        const style = computeFeatureStyle(renderer, f.properties||{}, excluded, 1);
+        if(style.skip) return;
+        addFigureLabel(f.geometry, labelTextFor(renderer, f.properties||{}));
+      });
     }catch(err){
       console.warn(`Could not render layer ${r.name} (${r.id}):`, err);
       document.getElementById('exportStatus').innerHTML = `<span class="err">Could not load ${escHtml(r.name)}: ${escHtml(err.message)}</span>`;
     }
   }
   figureEpiLayerGroup = group.addTo(figureMap);
+  bringBoundaryToFront();
 }
 document.getElementById('transparencySlider').addEventListener('input', renderEpiLayers);
 
@@ -1175,6 +1259,29 @@ function drawGeoJSONFeatures(ctx, gj, renderer, excluded, transparency, projectF
   });
 }
 
+// Mirrors addFigureLabel() for the canvas export - same white-halo
+// convention as the live map's .poly-label-tooltip, same labelTextFor()
+// so the export can't show different codes than the live preview did.
+function drawFeatureLabels(ctx, gj, renderer, excluded, projectFn){
+  (gj.features||[]).forEach(f=>{
+    if(!f.geometry) return;
+    const props = f.properties || {};
+    if(computeFeatureStyle(renderer, props, excluded, 1).skip) return;
+    const text = labelTextFor(renderer, props);
+    if(!text) return;
+    let pt;
+    try{ pt = turf.pointOnFeature(f).geometry.coordinates; }catch(err){ return; }
+    const [x, y] = projectFn(pt[0], pt[1]);
+    ctx.save();
+    ctx.font = '700 11px Montserrat, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(255,255,255,0.9)';
+    ctx.strokeText(text, x, y);
+    ctx.fillStyle = '#1A1C1A';
+    ctx.fillText(text, x, y);
+    ctx.restore();
+  });
+}
+
 async function exportFigurePng(){
   const statusEl = document.getElementById('exportStatus');
   statusEl.textContent = 'Rendering export…';
@@ -1236,10 +1343,12 @@ async function exportFigurePng(){
 
   for(const r of layerRows.filter(x=>x.onMap)){
     try{
-      const [detail, gj] = await Promise.all([fetchLayerDetail(r.id), fetchLayerFeatures(r.id)]);
+      const [detail, rawGj] = await Promise.all([fetchLayerDetail(r.id), fetchLayerFeatures(r.id)]);
       const renderer = detail.drawingInfo && detail.drawingInfo.renderer;
       const excluded = excludedCategories.get(r.id) || new Set();
+      const gj = clipFeaturesToSearchGeom(rawGj);
       drawGeoJSONFeatures(ctx, gj, renderer, excluded, transparency, projectToCanvas);
+      drawFeatureLabels(ctx, gj, renderer, excluded, projectToCanvas);
     }catch(err){ warnings.push(`${r.name} could not be loaded and was left off the figure.`); }
   }
 
