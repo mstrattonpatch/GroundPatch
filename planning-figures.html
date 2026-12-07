@@ -687,7 +687,7 @@ function rebuildSearchBuffer(){
   if(bufferMetres > 0){
     const buffered = turf.buffer(turf.feature(boundaryGeom), bufferMetres/1000, { units:'kilometers', steps:32 });
     searchGeom = buffered.geometry;
-    bufferLayer = L.geoJSON(searchGeom, { style:{ color:'#000', weight:1.5, dashArray:'5,4', fill:false } }).addTo(map);
+    bufferLayer = L.geoJSON(searchGeom, { style:{ color:'#000', weight:3, dashArray:'5,4', fill:false } }).addTo(map);
   }else{
     searchGeom = boundaryGeom;
   }
@@ -1183,7 +1183,7 @@ function redrawFigureVectors(){
     }).addTo(figureMap);
   }
   if(bufferMetres > 0 && document.getElementById('figBufferToggle').checked){
-    figureBufferLayer = L.geoJSON(searchGeom, { style:{ color:'#1A1C1A', weight:1.5, dashArray:'6,4', fill:false } }).addTo(figureMap);
+    figureBufferLayer = L.geoJSON(searchGeom, { style:{ color:'#1A1C1A', weight:3, dashArray:'6,4', fill:false } }).addTo(figureMap);
   }
   renderFigureLegendPanel();
 }
@@ -1570,9 +1570,9 @@ async function exportFigurePng(){
     const [mx, my] = lonLatToMerc(lon, lat);
     return [ (mx - bbox.xmin) / metresPerPixel, TITLE_H + mapH - (my - bbox.ymin) / metresPerPixel ];
   }
-  function drawPolygonOutline(geom, strokeStyle, dash){
+  function drawPolygonOutline(geom, strokeStyle, dash, lineWidth){
     const polys = geom.type === 'Polygon' ? [geom.coordinates] : geom.coordinates;
-    ctx.save(); ctx.strokeStyle = strokeStyle; ctx.lineWidth = 2.5;
+    ctx.save(); ctx.strokeStyle = strokeStyle; ctx.lineWidth = lineWidth || 2.5;
     if(dash) ctx.setLineDash(dash);
     polys.forEach(poly => poly.forEach(ring=>{
       ctx.beginPath();
@@ -1629,7 +1629,7 @@ async function exportFigurePng(){
   if(document.getElementById('figBoundaryToggle').checked){
     drawPolygonOutline(boundaryGeom, boundaryColorHex(), boundaryIsDotted() ? [2,4] : null);
   }
-  if(bufferMetres > 0 && document.getElementById('figBufferToggle').checked) drawPolygonOutline(searchGeom, '#1A1C1A', [6,4]);
+  if(bufferMetres > 0 && document.getElementById('figBufferToggle').checked) drawPolygonOutline(searchGeom, '#1A1C1A', [6,4], 4*uiScale);
 
   ctx.restore(); // end map-panel clip
 
