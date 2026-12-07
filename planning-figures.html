@@ -794,10 +794,16 @@ async function fetchLayerFeatures(id){
   return gj;
 }
 
+// Cadastre is always fetched within its own fixed 300m radius, independent
+// of the adjustable EPI search radius - lot-boundary context is only ever
+// useful at a tight local scale, not wanted out to a 5km search. The
+// figCadastreToggle checkbox still controls whether it's shown at all.
+const CADASTRE_RADIUS_M = 300;
 async function fetchCadastreFeatures(){
   if(cadastreFeatureCache) return cadastreFeatureCache;
+  const cadastreGeom = turf.buffer(turf.feature(boundaryGeom), CADASTRE_RADIUS_M/1000, { units:'kilometers', steps:32 }).geometry;
   cadastreFeatureCache = await postQueryGeoJSON(`${CADASTRE_URL}/${CADASTRE_LOT_ID}/query`, new URLSearchParams({
-    f:'geojson', where:'1=1', geometry: JSON.stringify(toEsriRings(searchGeom)),
+    f:'geojson', where:'1=1', geometry: JSON.stringify(toEsriRings(cadastreGeom)),
     geometryType:'esriGeometryPolygon', inSR:'4326', outSR:'4326',
     spatialRel:'esriSpatialRelIntersects', outFields:'*', returnGeometry:'true'
   }));
@@ -934,10 +940,13 @@ function clipFeaturesTo(gj, targetGeom){
 // the literal site polygon; OFF shows the full extent of whatever was
 // fetched within the search radius (e.g. nearby infrastructure that's
 // meant to extend well past the site, per the utility-plan reference).
+// Always clips - never shows a feature's raw, un-clipped extent just
+// because it merely intersected the search area. "Clip to site boundary"
+// chooses WHICH geometry to clip to: the tight site polygon when on, or
+// the full search radius (site+buffer) when off - not whether to clip.
 function effectiveFeatures(rawGj){
-  return document.getElementById('figClipToSiteToggle').checked
-    ? clipFeaturesTo(rawGj, boundaryGeom)
-    : rawGj;
+  const target = document.getElementById('figClipToSiteToggle').checked ? boundaryGeom : searchGeom;
+  return clipFeaturesTo(rawGj, target);
 }
 
 function boundaryColorHex(){
@@ -1295,7 +1304,7 @@ document.getElementById('scaleSelect').addEventListener('change', e=>{
    needs a cross-origin image load; everything else is drawn locally,
    so there's no tainted-canvas risk for the data that actually matters
    (the planning layers, Cadastre, boundary). ---- */
-const CANVAS_W = 1600, CANVAS_H = 1100, TITLE_H = 64, FOOTER_H = 36, LEGEND_W = 300;
+const TITLE_H = 64, FOOTER_H = 36, LEGEND_W = 300;
 
 async function loadImage(url){
   return new Promise((resolve, reject)=>{
@@ -1431,8 +1440,16 @@ async function exportFigurePng(){
   const transparency = transparencyFactor();
   const warnings = [];
   const legendMode = document.getElementById('legendPlacementSelect').value; // 'side' | 'inmap'
-  const mapW = legendMode === 'side' ? CANVAS_W - LEGEND_W : CANVAS_W - 48;
-  const mapH = CANVAS_H - TITLE_H - FOOTER_H;
+  // The map panel is sized to EXACTLY match the live figureMap's current
+  // pixel size (not a fixed constant) - this is the fix for the export
+  // showing a different crop/scale than what was on screen: same zoom
+  // but a different container size means a different ground extent, even
+  // though the "1:X" ratio itself was technically consistent.
+  const liveSize = figureMap.getSize();
+  const mapW = Math.round(liveSize.x);
+  const mapH = Math.round(liveSize.y);
+  const canvasW = legendMode === 'side' ? mapW + LEGEND_W : mapW;
+  const canvasH = mapH + TITLE_H + FOOTER_H;
 
   const center = figureMap.getCenter();
   const scale = scaleLocked ? lockedScale : scaleFromZoom(figureMap.getZoom(), center.lat);
@@ -1442,14 +1459,14 @@ async function exportFigurePng(){
   const bbox = { xmin: cx - mapWidthM/2, ymin: cy - mapHeightM/2, xmax: cx + mapWidthM/2, ymax: cy + mapHeightM/2 };
 
   const canvas = document.getElementById('exportCanvas');
-  canvas.width = CANVAS_W; canvas.height = CANVAS_H;
+  canvas.width = canvasW; canvas.height = canvasH;
   const ctx = canvas.getContext('2d');
-  ctx.fillStyle = '#FFFFFF'; ctx.fillRect(0,0,CANVAS_W,CANVAS_H);
+  ctx.fillStyle = '#FFFFFF'; ctx.fillRect(0,0,canvasW,canvasH);
 
   const title = document.getElementById('figureTitleInputLive').value || 'Untitled figure';
   ctx.fillStyle = '#1A1C1A'; ctx.font = '600 24px Montserrat, sans-serif'; ctx.textBaseline = 'middle';
   ctx.fillText(title, 24, TITLE_H/2);
-  ctx.strokeStyle = '#E6E1DD'; ctx.beginPath(); ctx.moveTo(0,TITLE_H); ctx.lineTo(CANVAS_W,TITLE_H); ctx.stroke();
+  ctx.strokeStyle = '#E6E1DD'; ctx.beginPath(); ctx.moveTo(0,TITLE_H); ctx.lineTo(canvasW,TITLE_H); ctx.stroke();
 
   ctx.fillStyle = '#EDEAE4'; ctx.fillRect(0, TITLE_H, mapW, mapH);
 
@@ -1472,7 +1489,22 @@ async function exportFigurePng(){
   ctx.save();
   ctx.beginPath(); ctx.rect(0, TITLE_H, mapW, mapH); ctx.clip(); // keep every layer inside the map panel
 
-  if(figureBasemapChoice === 'nswbase'){
+  const BASEMAP_EXPORT_SERVICES = {
+    imagery: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer',
+    topo: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer',
+  };
+  if(BASEMAP_EXPORT_SERVICES[figureBasemapChoice]){
+    // The live preview uses these as XYZ tiles for responsive panning,
+    // but the SAME MapServer also serves one classic /export image just
+    // like every other ArcGIS service here - that single request is what
+    // actually gets drawn into the figure, at the exact bbox/size the
+    // rest of the export uses, so it lines up pixel-for-pixel with
+    // everything else instead of being left out entirely.
+    try{
+      const img = await loadImage(`${BASEMAP_EXPORT_SERVICES[figureBasemapChoice]}/export?bbox=${bbox.xmin},${bbox.ymin},${bbox.xmax},${bbox.ymax}&bboxSR=3857&imageSR=3857&size=${mapW},${mapH}&dpi=${DPI}&format=png32&transparent=false&f=image`);
+      ctx.drawImage(img, 0, TITLE_H, mapW, mapH);
+    }catch(err){ warnings.push('Basemap could not be loaded and was left off the figure.'); }
+  }else if(figureBasemapChoice === 'nswbase'){
     try{
       const img = await loadImage(withProxy(`${BASEMAP_URL}/export?bbox=${bbox.xmin},${bbox.ymin},${bbox.xmax},${bbox.ymax}&bboxSR=3857&imageSR=3857&size=${mapW},${mapH}&dpi=${DPI}&format=png32&transparent=false&f=image`));
       ctx.drawImage(img, 0, TITLE_H, mapW, mapH);
@@ -1522,16 +1554,16 @@ async function exportFigurePng(){
   ctx.restore();
 
   ctx.fillStyle = '#5A5F5B'; ctx.font = '400 11px Montserrat, sans-serif'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
-  ctx.fillText('Source: NSW ePlanning Spatial Viewer (EPI Primary Planning Layers)' + (document.getElementById('figCadastreToggle').checked ? '; NSW Cadastre' : ''), 24, CANVAS_H - FOOTER_H/2);
+  ctx.fillText('Source: NSW ePlanning Spatial Viewer (EPI Primary Planning Layers)' + (document.getElementById('figCadastreToggle').checked ? '; NSW Cadastre' : ''), 24, canvasH - FOOTER_H/2);
 
   const items = await buildLegendItems();
   if(legendMode === 'side'){
     const lx = mapW;
-    ctx.fillStyle = '#F4F0EE'; ctx.fillRect(lx, 0, LEGEND_W, CANVAS_H);
-    ctx.strokeStyle = '#E6E1DD'; ctx.beginPath(); ctx.moveTo(lx,0); ctx.lineTo(lx,CANVAS_H); ctx.stroke();
+    ctx.fillStyle = '#F4F0EE'; ctx.fillRect(lx, 0, LEGEND_W, canvasH);
+    ctx.strokeStyle = '#E6E1DD'; ctx.beginPath(); ctx.moveTo(lx,0); ctx.lineTo(lx,canvasH); ctx.stroke();
     ctx.fillStyle = '#5A5F5B'; ctx.font = '700 11px Montserrat, sans-serif'; ctx.textAlign='left'; ctx.textBaseline='alphabetic';
     ctx.fillText('LEGEND', lx+20, TITLE_H+28);
-    drawLegendItems(ctx, items, lx+20, TITLE_H+48, CANVAS_H - FOOTER_H - 10);
+    drawLegendItems(ctx, items, lx+20, TITLE_H+48, canvasH - FOOTER_H - 10);
   }else{
     const boxW = 260;
     const boxH = Math.min(estimateLegendHeight(items) + 50, mapH - 32);
