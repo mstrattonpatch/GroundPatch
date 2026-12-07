@@ -1819,14 +1819,14 @@ async function exportFigurePng(){
   ctx.restore(); // end map-panel clip
 
   // North arrow: top-left corner, just under the title bar.
-  const naX = 56*uiScale, naY = TITLE_H + 56*uiScale;
+  const naX = 76*uiScale, naY = TITLE_H + 96*uiScale;
   ctx.save();
-  ctx.fillStyle = '#FFFFFF'; ctx.strokeStyle = 'rgba(0,0,0,0.6)'; ctx.lineWidth = 1.5*uiScale;
-  ctx.beginPath(); ctx.moveTo(naX, naY-30*uiScale); ctx.lineTo(naX-14*uiScale, naY+18*uiScale); ctx.lineTo(naX, naY+8*uiScale); ctx.lineTo(naX+14*uiScale, naY+18*uiScale); ctx.closePath();
+  ctx.fillStyle = '#FFFFFF'; ctx.strokeStyle = 'rgba(0,0,0,0.6)'; ctx.lineWidth = 2.5*uiScale;
+  ctx.beginPath(); ctx.moveTo(naX, naY-56*uiScale); ctx.lineTo(naX-26*uiScale, naY+32*uiScale); ctx.lineTo(naX, naY+14*uiScale); ctx.lineTo(naX+26*uiScale, naY+32*uiScale); ctx.closePath();
   ctx.fill(); ctx.stroke();
-  ctx.font = `700 ${17*uiScale}px Montserrat, sans-serif`; ctx.textAlign = 'center';
-  ctx.lineWidth = 3*uiScale; ctx.strokeStyle = 'rgba(0,0,0,0.6)'; ctx.strokeText('N', naX, naY+42*uiScale);
-  ctx.fillStyle = '#FFFFFF'; ctx.fillText('N', naX, naY+42*uiScale);
+  ctx.font = `700 ${32*uiScale}px Montserrat, sans-serif`; ctx.textAlign = 'center';
+  ctx.lineWidth = 5*uiScale; ctx.strokeStyle = 'rgba(0,0,0,0.6)'; ctx.strokeText('N', naX, naY+78*uiScale);
+  ctx.fillStyle = '#FFFFFF'; ctx.fillText('N', naX, naY+78*uiScale);
   ctx.restore();
 
   const targetBarM = niceScaleBarMetres(metresPerPixel * 240);
