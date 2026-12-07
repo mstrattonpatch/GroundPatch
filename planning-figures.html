@@ -109,26 +109,26 @@
   #figurePreviewBody{ flex:1; display:flex; min-height:0; }
   #figurePreviewBody.legend-inmap{ position:relative; }
   #figurePreviewBody.legend-inmap #figureLegendPanel{
-    position:absolute; top:16px; right:16px; width:320px; max-height:calc(100% - 32px);
+    position:absolute; top:16px; right:16px; width:420px; max-height:calc(100% - 32px);
     border:1px solid var(--line); border-left:1px solid var(--line); border-radius:8px;
     box-shadow:0 4px 18px rgba(0,0,0,.22); z-index:600;
   }
   #figureMap{ flex:1; min-width:0; }
-  #figureLegendPanel{ width:340px; min-width:340px; background:#fff; border-left:1px solid var(--line); overflow-y:auto; padding:20px 22px; }
-  #figureLegendPanel h4{ font-size:13px; font-weight:700; letter-spacing:.08em; text-transform:uppercase; color:var(--ink-soft); margin:0 0 14px; }
-  .legend-row{ display:flex; align-items:center; gap:10px; padding:5px 0; font-size:14.5px; }
-  .legend-row .swatch{ width:22px; height:22px; flex:none; border:1px solid rgba(0,0,0,.25); }
+  #figureLegendPanel{ width:460px; min-width:460px; background:#fff; border-left:1px solid var(--line); overflow-y:auto; padding:24px 28px; }
+  #figureLegendPanel h4{ font-size:18px; font-weight:700; letter-spacing:.06em; text-transform:uppercase; color:var(--ink-soft); margin:0 0 18px; }
+  .legend-row{ display:flex; align-items:center; gap:12px; padding:7px 0; font-size:18px; }
+  .legend-row .swatch{ width:30px; height:30px; flex:none; border:1.5px solid rgba(0,0,0,.3); }
   .legend-row .legend-label{ flex:1; min-width:0; }
-  .legend-row button.rm{ flex:none; background:none; border:none; color:var(--ink-faint); font-size:18px; line-height:1; cursor:pointer; padding:2px 4px; }
+  .legend-row button.rm{ flex:none; background:none; border:none; color:var(--ink-faint); font-size:22px; line-height:1; cursor:pointer; padding:2px 4px; }
   .legend-row button.rm:hover{ color:var(--red); }
-  .legend-layer-name{ font-size:14.5px; font-weight:700; margin:14px 0 4px; }
+  .legend-layer-name{ font-size:19px; font-weight:700; margin:18px 0 6px; }
   .legend-layer-name:first-child{ margin-top:0; }
 
   /* Leaflet's built-in scale control, made bigger/thicker to match the
      exported figure's scale bar rather than its default small print. */
   .leaflet-control-scale-line{
-    font-size:13px; font-weight:600; padding:2px 6px; line-height:1.3;
-    border:3px solid #1A1C1A; border-top:none; background:rgba(255,255,255,.75);
+    font-size:16px; font-weight:600; padding:3px 9px; line-height:1.3;
+    border:4px solid #1A1C1A; border-top:none; background:rgba(255,255,255,.8);
   }
 
   .leaflet-popup-content{ font-family:var(--sans); font-size:12.5px; }
@@ -250,7 +250,7 @@
       </div>
 
       <div>
-        <h3>Layer transparency</h3>
+        <h3>Layer transparency <strong id="transparencyValue">70%</strong></h3>
         <input type="range" id="transparencySlider" min="0" max="100" value="70">
       </div>
 
@@ -388,10 +388,10 @@ function debounce(fn, ms){ let t; return (...a)=>{ clearTimeout(t); t=setTimeout
 ========================================================= */
 const map = L.map('map', { zoomControl:true, preferCanvas:true }).setView([-33.87, 151.21], 11);
 L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
-  maxZoom:19, attribution:'Esri, Maxar, Earthstar Geographics'
+  maxZoom:22, maxNativeZoom:19, attribution:'Esri, Maxar, Earthstar Geographics'
 }).addTo(map);
 L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}', {
-  maxZoom:19, attribution:'Esri'
+  maxZoom:22, maxNativeZoom:19, attribution:'Esri'
 }).addTo(map);
 
 let boundaryGeom = null;      // the site itself, WGS84 GeoJSON geometry
@@ -956,7 +956,17 @@ function clipFeaturesTo(gj, targetGeom){
     if(!f.geometry) return;
     try{
       const result = turf.intersect(turf.feature(f.geometry), targetFeature);
-      if(result) clipped.push({ type:'Feature', properties: f.properties, geometry: result.geometry });
+      const geom = result && result.geometry;
+      const isDrawable = geom && (geom.type === 'Polygon' || geom.type === 'MultiPolygon') && geom.coordinates && geom.coordinates.length > 0;
+      if(isDrawable){
+        clipped.push({ type:'Feature', properties: f.properties, geometry: geom });
+      }else if(result){
+        // turf.intersect returned something truthy but not a usable
+        // polygon (a sliver that collapsed to another geometry type) -
+        // keep the original shape rather than silently rendering nothing.
+        clipped.push(f);
+      }
+      // result is falsy -> genuinely no overlap with the target, correctly dropped.
     }catch(err){
       clipped.push(f);
     }
@@ -1121,7 +1131,7 @@ function setFigureBasemap(choice){
   if(figureBasemapTileLayer){ figureMap.removeLayer(figureBasemapTileLayer); figureBasemapTileLayer = null; }
   if(figureBasemapOverlay){ figureMap.removeLayer(figureBasemapOverlay); figureBasemapOverlay = null; }
   if(FIGURE_TILE_BASEMAPS[choice]){
-    figureBasemapTileLayer = L.tileLayer(FIGURE_TILE_BASEMAPS[choice], { maxZoom:19 }).addTo(figureMap);
+    figureBasemapTileLayer = L.tileLayer(FIGURE_TILE_BASEMAPS[choice], { maxZoom:22, maxNativeZoom:19 }).addTo(figureMap);
     figureBasemapTileLayer.bringToBack();
   }else if(choice === 'nswbase'){
     refreshBasemapOverlay();
@@ -1203,7 +1213,10 @@ async function renderEpiLayers(){
   figureEpiLayerGroup = group.addTo(figureMap);
   bringBoundaryToFront();
 }
-document.getElementById('transparencySlider').addEventListener('input', renderEpiLayers);
+document.getElementById('transparencySlider').addEventListener('input', ()=>{
+  document.getElementById('transparencyValue').textContent = document.getElementById('transparencySlider').value + '%';
+  renderEpiLayers();
+});
 
 function refreshFigureIfOpen(){
   if(!document.getElementById('figureStage').classList.contains('show')) return;
@@ -1332,7 +1345,7 @@ document.getElementById('scaleSelect').addEventListener('change', e=>{
    needs a cross-origin image load; everything else is drawn locally,
    so there's no tainted-canvas risk for the data that actually matters
    (the planning layers, Cadastre, boundary). ---- */
-const TITLE_H = 64, FOOTER_H = 36, LEGEND_W = 360;
+const TITLE_H = 64, FOOTER_H = 36, LEGEND_W = 480;
 
 async function loadImage(url){
   return new Promise((resolve, reject)=>{
@@ -1429,33 +1442,33 @@ async function buildLegendItems(){
   }
   return items;
 }
-function legendItemHeight(kind){ return { heading:24, note:24, line:32, swatch:30 }[kind] || 26; }
+function legendItemHeight(kind){ return { heading:34, note:30, line:46, swatch:44 }[kind] || 34; }
 function estimateLegendHeight(items){ return items.reduce((h,i)=> h + legendItemHeight(i.kind), 0); }
 function drawLegendItems(ctx, items, x, startY, maxY){
   let y = startY;
   for(const item of items){
     if(y > maxY) break;
     if(item.kind === 'heading'){
-      ctx.fillStyle = '#1A1C1A'; ctx.font = '700 16px Montserrat, sans-serif'; ctx.textAlign='left'; ctx.textBaseline='alphabetic';
+      ctx.fillStyle = '#1A1C1A'; ctx.font = '700 22px Montserrat, sans-serif'; ctx.textAlign='left'; ctx.textBaseline='alphabetic';
       ctx.fillText(item.label, x, y);
     }else if(item.kind === 'note'){
-      ctx.fillStyle = '#868B86'; ctx.font = '400 14px Montserrat, sans-serif'; ctx.textAlign='left'; ctx.textBaseline='alphabetic';
+      ctx.fillStyle = '#868B86'; ctx.font = '400 18px Montserrat, sans-serif'; ctx.textAlign='left'; ctx.textBaseline='alphabetic';
       ctx.fillText(item.label, x, y);
     }else if(item.kind === 'line'){
-      ctx.save(); ctx.strokeStyle = item.color; ctx.lineWidth = 3.5;
-      if(item.dotted) ctx.setLineDash([4,4]);
-      ctx.beginPath(); ctx.moveTo(x, y-6); ctx.lineTo(x+26, y-6); ctx.stroke();
+      ctx.save(); ctx.strokeStyle = item.color; ctx.lineWidth = 5;
+      if(item.dotted) ctx.setLineDash([6,5]);
+      ctx.beginPath(); ctx.moveTo(x, y-7); ctx.lineTo(x+36, y-7); ctx.stroke();
       ctx.restore();
-      ctx.fillStyle = '#1A1C1A'; ctx.font = '400 15px Montserrat, sans-serif'; ctx.textAlign='left'; ctx.textBaseline='alphabetic';
-      ctx.fillText(item.label, x+34, y);
+      ctx.fillStyle = '#1A1C1A'; ctx.font = '400 19px Montserrat, sans-serif'; ctx.textAlign='left'; ctx.textBaseline='alphabetic';
+      ctx.fillText(item.label, x+46, y);
     }else if(item.kind === 'swatch'){
       ctx.save();
       ctx.fillStyle = item.color; ctx.globalAlpha = item.alpha;
-      ctx.fillRect(x+4, y-17, 26, 17);
-      ctx.globalAlpha = 1; ctx.strokeStyle = 'rgba(0,0,0,0.25)'; ctx.lineWidth = 1; ctx.strokeRect(x+4, y-17, 26, 17);
+      ctx.fillRect(x+4, y-24, 38, 26);
+      ctx.globalAlpha = 1; ctx.strokeStyle = 'rgba(0,0,0,0.3)'; ctx.lineWidth = 1.5; ctx.strokeRect(x+4, y-24, 38, 26);
       ctx.restore();
-      ctx.fillStyle = '#1A1C1A'; ctx.font = '400 14.5px Montserrat, sans-serif'; ctx.textAlign='left'; ctx.textBaseline='alphabetic';
-      ctx.fillText(item.label, x+38, y);
+      ctx.fillStyle = '#1A1C1A'; ctx.font = '400 18px Montserrat, sans-serif'; ctx.textAlign='left'; ctx.textBaseline='alphabetic';
+      ctx.fillText(item.label, x+52, y);
     }
     y += legendItemHeight(item.kind);
   }
@@ -1572,20 +1585,20 @@ async function exportFigurePng(){
 
   ctx.restore(); // end map-panel clip
 
-  const naX = mapW - 50, naY = TITLE_H + 50;
+  const naX = mapW - 64, naY = TITLE_H + 66;
   ctx.save(); ctx.fillStyle = '#1A1C1A';
-  ctx.beginPath(); ctx.moveTo(naX, naY-22); ctx.lineTo(naX-10, naY+14); ctx.lineTo(naX, naY+6); ctx.lineTo(naX+10, naY+14); ctx.closePath(); ctx.fill();
-  ctx.font = '700 13px Montserrat, sans-serif'; ctx.textAlign = 'center'; ctx.fillText('N', naX, naY+32); ctx.restore();
+  ctx.beginPath(); ctx.moveTo(naX, naY-30); ctx.lineTo(naX-14, naY+18); ctx.lineTo(naX, naY+8); ctx.lineTo(naX+14, naY+18); ctx.closePath(); ctx.fill();
+  ctx.font = '700 17px Montserrat, sans-serif'; ctx.textAlign = 'center'; ctx.fillText('N', naX, naY+42); ctx.restore();
 
   const targetBarM = niceScaleBarMetres(metresPerPixel * 240);
   const barPx = targetBarM / metresPerPixel;
-  const barX = 28, barY = TITLE_H + mapH - 44;
-  ctx.save(); ctx.strokeStyle = '#1A1C1A'; ctx.fillStyle = '#1A1C1A'; ctx.lineWidth = 4;
-  ctx.beginPath(); ctx.moveTo(barX,barY); ctx.lineTo(barX+barPx,barY); ctx.moveTo(barX,barY-9); ctx.lineTo(barX,barY+9); ctx.moveTo(barX+barPx,barY-9); ctx.lineTo(barX+barPx,barY+9); ctx.stroke();
-  ctx.font = '600 15px Montserrat, sans-serif'; ctx.textAlign = 'center';
-  ctx.fillText(targetBarM >= 1000 ? `${targetBarM/1000} km` : `${targetBarM} m`, barX+barPx/2, barY-16);
-  ctx.textAlign = 'left'; ctx.font = '700 15px Montserrat, sans-serif';
-  ctx.fillText(formatScale(scale), barX, barY+30);
+  const barX = 32, barY = TITLE_H + mapH - 56;
+  ctx.save(); ctx.strokeStyle = '#1A1C1A'; ctx.fillStyle = '#1A1C1A'; ctx.lineWidth = 6;
+  ctx.beginPath(); ctx.moveTo(barX,barY); ctx.lineTo(barX+barPx,barY); ctx.moveTo(barX,barY-13); ctx.lineTo(barX,barY+13); ctx.moveTo(barX+barPx,barY-13); ctx.lineTo(barX+barPx,barY+13); ctx.stroke();
+  ctx.font = '600 20px Montserrat, sans-serif'; ctx.textAlign = 'center';
+  ctx.fillText(targetBarM >= 1000 ? `${targetBarM/1000} km` : `${targetBarM} m`, barX+barPx/2, barY-21);
+  ctx.textAlign = 'left'; ctx.font = '700 20px Montserrat, sans-serif';
+  ctx.fillText(formatScale(scale), barX, barY+38);
   ctx.restore();
 
   ctx.fillStyle = '#5A5F5B'; ctx.font = '400 11px Montserrat, sans-serif'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
@@ -1596,13 +1609,13 @@ async function exportFigurePng(){
     const lx = mapW;
     ctx.fillStyle = '#F4F0EE'; ctx.fillRect(lx, 0, LEGEND_W, canvasH);
     ctx.strokeStyle = '#E6E1DD'; ctx.beginPath(); ctx.moveTo(lx,0); ctx.lineTo(lx,canvasH); ctx.stroke();
-    ctx.fillStyle = '#5A5F5B'; ctx.font = '700 14px Montserrat, sans-serif'; ctx.textAlign='left'; ctx.textBaseline='alphabetic';
-    ctx.fillText('LEGEND', lx+24, TITLE_H+34);
-    drawLegendItems(ctx, items, lx+24, TITLE_H+58, canvasH - FOOTER_H - 10);
+    ctx.fillStyle = '#5A5F5B'; ctx.font = '700 20px Montserrat, sans-serif'; ctx.textAlign='left'; ctx.textBaseline='alphabetic';
+    ctx.fillText('LEGEND', lx+28, TITLE_H+44);
+    drawLegendItems(ctx, items, lx+28, TITLE_H+76, canvasH - FOOTER_H - 10);
   }else{
-    const boxW = 320;
-    const boxH = Math.min(estimateLegendHeight(items) + 60, mapH - 32);
-    const boxX = mapW - boxW - 16, boxY = TITLE_H + 16;
+    const boxW = 420;
+    const boxH = Math.min(estimateLegendHeight(items) + 80, mapH - 32);
+    const boxX = mapW - boxW - 20, boxY = TITLE_H + 20;
     ctx.save();
     ctx.shadowColor = 'rgba(0,0,0,0.25)'; ctx.shadowBlur = 14; ctx.shadowOffsetY = 4;
     ctx.fillStyle = '#FFFFFF';
@@ -1611,9 +1624,9 @@ async function exportFigurePng(){
     ctx.fill();
     ctx.restore();
     ctx.strokeStyle = '#E6E1DD'; ctx.lineWidth = 1; ctx.strokeRect(boxX, boxY, boxW, boxH);
-    ctx.fillStyle = '#5A5F5B'; ctx.font = '700 14px Montserrat, sans-serif'; ctx.textAlign='left'; ctx.textBaseline='alphabetic';
-    ctx.fillText('LEGEND', boxX+20, boxY+32);
-    drawLegendItems(ctx, items, boxX+20, boxY+56, boxY+boxH-10);
+    ctx.fillStyle = '#5A5F5B'; ctx.font = '700 20px Montserrat, sans-serif'; ctx.textAlign='left'; ctx.textBaseline='alphabetic';
+    ctx.fillText('LEGEND', boxX+24, boxY+40);
+    drawLegendItems(ctx, items, boxX+24, boxY+72, boxY+boxH-10);
   }
 
   return { canvas, warnings };
