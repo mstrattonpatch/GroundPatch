@@ -387,6 +387,18 @@ const ADDRESS_SEARCH_URL = 'https://mapprod2.environment.nsw.gov.au/arcgis/rest/
 // turns out to be wrong or NSW renames/moves it.
 const BASEMAP_URL = 'https://maps.six.nsw.gov.au/arcgis/rest/services/public/NSW_Base_Map/MapServer';
 
+// Hand-picked layers from other NSW services, outside the main EPI
+// Primary Planning Layers service (which only covers planning-instrument
+// layers like zoning/FSR/height) - added to the discovered-layer list
+// alongside everything found in EPI_URL, each one its own base service.
+const EXTRA_LAYERS = [
+  { name: 'Flood Planning', url: 'https://mapprod3.environment.nsw.gov.au/arcgis/rest/services/Planning/Hazard/MapServer', id: 1 },
+  { name: 'Acid Sulfate Soils', url: 'https://mapprod3.environment.nsw.gov.au/arcgis/rest/services/Planning/Protection/MapServer', id: 1 },
+  { name: 'Bush Fire Prone Land', url: 'https://mapprod3.environment.nsw.gov.au/arcgis/rest/services/ePlanning/Planning_Portal_Hazard/MapServer', id: 229 },
+  { name: 'Biodiversity Values', url: 'https://www.lmbc.nsw.gov.au/arcgis/rest/services/BV/BiodiversityValues/MapServer', id: 0 },
+  { name: 'Rail Corridor Protection Zone', url: 'https://mapprod3.environment.nsw.gov.au/arcgis/rest/services/ePlanning/SydneyTrain_ISEPP/MapServer', id: 1 },
+];
+
 const LOCAL_PROXY = 'https://groundpatch-proxy.maxstratton12.workers.dev/?url=';
 const PROXY_HOSTS = ['spatialportalarcgis.dpie.nsw.gov.au', 'lmbc.nsw.gov.au', 'mapprod2.environment.nsw.gov.au', 'mapprod3.environment.nsw.gov.au', 'maps.six.nsw.gov.au', 'gis.environment.gov.au', 'data.bionet.nsw.gov.au'];
 
@@ -977,20 +989,28 @@ let excludedCategories = new Map();  // layerId -> Set of category keys removed 
 // drawn and then left off by default, so they never show up at all.
 const EXCLUDED_EPI_LAYER_NAMES = new Set(['Land Application', 'Land Reservation Acquisition']);
 
+// A layer is identified by which service it lives on plus its id within
+// that service - two different services can perfectly well both have an
+// id=1, so a plain numeric id is never used alone as a cache/lookup key.
+function layerKey(baseUrl, id){ return `${baseUrl}::${id}`; }
+
 async function fetchEpiLayerCatalogue(){
   const json = await arcgisFetchJSON(withProxy(`${EPI_URL}/layers?f=json`));
-  return (json.layers || [])
+  const primary = (json.layers || [])
     .filter(l => !l.subLayerIds || l.subLayerIds.length === 0)
-    .filter(l => !EXCLUDED_EPI_LAYER_NAMES.has(l.name));
+    .filter(l => !EXCLUDED_EPI_LAYER_NAMES.has(l.name))
+    .map(l => ({ id: l.id, name: l.name, baseUrl: EPI_URL }));
+  const extras = EXTRA_LAYERS.map(l => ({ id: l.id, name: l.name, baseUrl: l.url }));
+  return [...primary, ...extras];
 }
 
-async function countIntersects(layerId, geom){
+async function countIntersects(baseUrl, layerId, geom){
   const params = new URLSearchParams({
     f:'json', where:'1=1', geometry: JSON.stringify(toEsriRings(geom)),
     geometryType:'esriGeometryPolygon', inSR:'4326', spatialRel:'esriSpatialRelIntersects',
     returnCountOnly:'true'
   });
-  const json = await arcgisPostJSON(`${EPI_URL}/${layerId}/query`, params);
+  const json = await arcgisPostJSON(`${baseUrl}/${layerId}/query`, params);
   return json.count || 0;
 }
 
@@ -1025,11 +1045,11 @@ document.getElementById('runDiscovery').addEventListener('click', async ()=>{
     let done = 0;
     const counted = await runPool(catalogue, 5, async lyr=>{
       let count = 0;
-      try{ count = await countIntersects(lyr.id, searchGeom); }
+      try{ count = await countIntersects(lyr.baseUrl, lyr.id, searchGeom); }
       catch(err){ console.warn(`Layer ${lyr.name} (${lyr.id}) count query failed:`, err); }
       done++;
       statusEl.textContent = `Checking layer ${done}/${catalogue.length}…`;
-      return { id: lyr.id, name: lyr.name, count };
+      return { id: lyr.id, baseUrl: lyr.baseUrl, key: layerKey(lyr.baseUrl, lyr.id), name: lyr.name, count };
     });
     layerRows = counted
       .sort((a,b)=> (b.count>0) - (a.count>0) || a.name.localeCompare(b.name))
@@ -1052,7 +1072,7 @@ function renderLayerList(){
   const found = layerRows.filter(r=>r.count>0);
   const empty = layerRows.filter(r=>r.count===0);
   const rowHtml = r => `
-    <div class="layer-row${r.count===0?' empty-row':''}" data-id="${r.id}">
+    <div class="layer-row${r.count===0?' empty-row':''}" data-key="${escHtml(r.key)}">
       <span class="lr-name" title="${escHtml(r.name)}">${escHtml(r.name)}</span>
       <span class="lr-count">${r.count}</span>
       <label class="chk"><input type="checkbox" data-role="on" ${r.onMap?'checked':''}></label>
@@ -1062,12 +1082,12 @@ function renderLayerList(){
   if(empty.length) html += `<div class="layer-group-head">No data here</div>` + empty.map(rowHtml).join('');
   el.innerHTML = html;
   el.querySelectorAll('.layer-row').forEach(row=>{
-    const id = Number(row.dataset.id);
+    const key = row.dataset.key;
     // A single on/off toggle drives both onMap and inKey together - the
     // figure's rendering and legend code still key off those two flags
     // separately, this just keeps them in lockstep from one checkbox.
     row.querySelector('[data-role=on]').addEventListener('change', e=>{
-      const r = layerRows.find(r=>r.id===id);
+      const r = layerRows.find(r=>r.key===key);
       r.onMap = e.target.checked;
       r.inKey = e.target.checked;
       refreshVisibleLayers();
@@ -1086,10 +1106,11 @@ function renderLayerList(){
    can be individually hidden, and a transparency slider is just a
    style property instead of a re-fetch.
 ========================================================= */
-async function fetchLayerDetail(id){
-  if(layerDetailCache.has(id)) return layerDetailCache.get(id);
-  const json = await arcgisFetchJSON(withProxy(`${EPI_URL}/${id}?f=json`));
-  layerDetailCache.set(id, json);
+async function fetchLayerDetail(baseUrl, id){
+  const key = layerKey(baseUrl, id);
+  if(layerDetailCache.has(key)) return layerDetailCache.get(key);
+  const json = await arcgisFetchJSON(withProxy(`${baseUrl}/${id}?f=json`));
+  layerDetailCache.set(key, json);
   return json;
 }
 
@@ -1121,14 +1142,15 @@ async function attemptPostQueryGeoJSON(endpoint, params){
   }finally{ clearTimeout(timer); }
 }
 
-async function fetchLayerFeatures(id){
-  if(featureCache.has(id)) return featureCache.get(id);
-  const gj = await postQueryGeoJSON(`${EPI_URL}/${id}/query`, new URLSearchParams({
+async function fetchLayerFeatures(baseUrl, id){
+  const key = layerKey(baseUrl, id);
+  if(featureCache.has(key)) return featureCache.get(key);
+  const gj = await postQueryGeoJSON(`${baseUrl}/${id}/query`, new URLSearchParams({
     f:'geojson', where:'1=1', geometry: JSON.stringify(toEsriRings(searchGeom)),
     geometryType:'esriGeometryPolygon', inSR:'4326', outSR:'4326',
     spatialRel:'esriSpatialRelIntersects', outFields:'*', returnGeometry:'true'
   }));
-  featureCache.set(id, gj);
+  featureCache.set(key, gj);
   return gj;
 }
 
@@ -1532,9 +1554,9 @@ async function renderEpiLayersOn(targetMap, groupHolder, markers, afterRender){
   const group = L.layerGroup();
   for(const r of mapLayers){
     try{
-      const [detail, rawGj] = await Promise.all([fetchLayerDetail(r.id), fetchLayerFeatures(r.id)]);
+      const [detail, rawGj] = await Promise.all([fetchLayerDetail(r.baseUrl, r.id), fetchLayerFeatures(r.baseUrl, r.id)]);
       const renderer = detail.drawingInfo && detail.drawingInfo.renderer;
-      const excluded = excludedCategories.get(r.id) || new Set();
+      const excluded = excludedCategories.get(r.key) || new Set();
       // Clipped to the search area (site, or site+buffer) so a parcel-
       // sized planning polygon doesn't spill past the area being
       // reported on - matches what you flagged in the screenshot.
@@ -1628,9 +1650,9 @@ async function renderFigureLegendPanel(){
   }
   for(const r of keyLayers){
     try{
-      const [detail, rawGj] = await Promise.all([fetchLayerDetail(r.id), fetchLayerFeatures(r.id)]);
+      const [detail, rawGj] = await Promise.all([fetchLayerDetail(r.baseUrl, r.id), fetchLayerFeatures(r.baseUrl, r.id)]);
       const renderer = detail.drawingInfo && detail.drawingInfo.renderer;
-      const excluded = excludedCategories.get(r.id) || new Set();
+      const excluded = excludedCategories.get(r.key) || new Set();
       const gj = effectiveFeatures(rawGj);
       const cats = categoriesFor(renderer, gj.features||[]).filter(c => c.key===null || !excluded.has(c.key));
 
@@ -1658,8 +1680,8 @@ async function renderFigureLegendPanel(){
           rm.type = 'button'; rm.className = 'rm'; rm.title = 'Remove from key and map';
           rm.textContent = '×';
           rm.addEventListener('click', ()=>{
-            if(!excludedCategories.has(r.id)) excludedCategories.set(r.id, new Set());
-            excludedCategories.get(r.id).add(cat.key);
+            if(!excludedCategories.has(r.key)) excludedCategories.set(r.key, new Set());
+            excludedCategories.get(r.key).add(cat.key);
             renderFigureLegendPanel();
             renderEpiLayers();
           });
@@ -1802,10 +1824,10 @@ async function buildLegendItems(){
   }
   for(const r of layerRows.filter(x=>x.inKey)){
     let detail, rawGj;
-    try{ [detail, rawGj] = await Promise.all([fetchLayerDetail(r.id), fetchLayerFeatures(r.id)]); }
+    try{ [detail, rawGj] = await Promise.all([fetchLayerDetail(r.baseUrl, r.id), fetchLayerFeatures(r.baseUrl, r.id)]); }
     catch(err){ continue; } // already warned about above if it's also on the map; if key-only and failing, just skip its legend block
     const renderer = detail.drawingInfo && detail.drawingInfo.renderer;
-    const excluded = excludedCategories.get(r.id) || new Set();
+    const excluded = excludedCategories.get(r.key) || new Set();
     const gj = effectiveFeatures(rawGj);
     const cats = categoriesFor(renderer, gj.features||[]).filter(c => c.key===null || !excluded.has(c.key));
     items.push({ kind:'heading', label: r.name });
@@ -1934,9 +1956,9 @@ async function exportFigurePng(){
 
   for(const r of layerRows.filter(x=>x.onMap)){
     try{
-      const [detail, rawGj] = await Promise.all([fetchLayerDetail(r.id), fetchLayerFeatures(r.id)]);
+      const [detail, rawGj] = await Promise.all([fetchLayerDetail(r.baseUrl, r.id), fetchLayerFeatures(r.baseUrl, r.id)]);
       const renderer = detail.drawingInfo && detail.drawingInfo.renderer;
-      const excluded = excludedCategories.get(r.id) || new Set();
+      const excluded = excludedCategories.get(r.key) || new Set();
       const gj = effectiveFeatures(rawGj);
       drawGeoJSONFeatures(ctx, gj, renderer, excluded, transparency, projectToCanvas);
       if(document.getElementById('figLabelsToggle').checked && labelsVisibleAtScale(scale)){
@@ -2256,7 +2278,7 @@ async function generatePlanningReportDocx(){
   const perLayerStats = [], failedLayers = [];
   for(const r of layerRows.filter(r=>r.count>0)){
     try{
-      const [detail, rawGj] = await Promise.all([fetchLayerDetail(r.id), fetchLayerFeatures(r.id)]);
+      const [detail, rawGj] = await Promise.all([fetchLayerDetail(r.baseUrl, r.id), fetchLayerFeatures(r.baseUrl, r.id)]);
       const renderer = detail.drawingInfo && detail.drawingInfo.renderer;
       const siteFeatures = clipFeaturesTo(rawGj, boundaryGeom).features;
       const bufferFeatures = clipFeaturesTo(rawGj, searchGeom).features;
