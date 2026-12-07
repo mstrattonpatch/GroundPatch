@@ -835,7 +835,17 @@ async function fetchLayerDetail(id){
   return json;
 }
 
+// One retry after a short pause, same reasoning/pattern as
+// arcgisFetchJSON()'s above - a transient 502/503 from the proxy or the
+// ArcGIS service itself (the "Could not load Land Zoning: HTTP 502"
+// report) is common on these government services and usually succeeds
+// on the very next attempt, so it's worth riding out automatically
+// rather than surfacing a hard failure for one blip.
 async function postQueryGeoJSON(endpoint, params){
+  try{ return await attemptPostQueryGeoJSON(endpoint, params); }
+  catch(err){ await new Promise(r=>setTimeout(r,1200)); return await attemptPostQueryGeoJSON(endpoint, params); }
+}
+async function attemptPostQueryGeoJSON(endpoint, params){
   const controller = new AbortController();
   const timer = setTimeout(()=> controller.abort(), ARCGIS_TIMEOUT_MS);
   try{
