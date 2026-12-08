@@ -1944,8 +1944,19 @@ document.getElementById('useMultiLotBoundaryBtn').addEventListener('click', ()=>
 // visual reference layer only (not the main paginated layer-query path
 // used for exported data), so it deliberately doesn't paginate past
 // resultRecordCount - it's always scoped to a zoomed-in viewport already.
+//
+// cadastreExtentGen guards against the same race a fast pan/zoom can
+// cause here as anywhere else this fetch-then-draw pattern is used: two
+// overlapping calls (e.g. the immediate call when select mode turns on,
+// plus a debounced one from a pan/zoom shortly after) can finish in
+// either order, and without this, a slower call for an already-stale
+// viewport finishing LAST could overwrite a newer, correct result with
+// nothing (or the wrong lots) - which looks exactly like "the lines just
+// aren't showing" even though the fetch itself succeeded.
+let cadastreExtentGen = 0;
 async function fetchCadastreExtentLots(){
   if(!selectLotActive) return;
+  const myGen = ++cadastreExtentGen;
   const statusEl = document.getElementById('selectLotStatus');
   if(map.getZoom() < CADASTRE_EXTENT_MIN_ZOOM){
     clearCadastreExtentLayer();
@@ -1965,7 +1976,7 @@ async function fetchCadastreExtentLots(){
   });
   try{
     const gj = await arcgisFetchJSON(withProxy(`${CADASTRE_LOT_URL}/9/query?${params.toString()}`));
-    if(!selectLotActive) return; // toggled off while the request was in flight
+    if(!selectLotActive || cadastreExtentGen !== myGen) return; // toggled off, or superseded by a newer view
     clearCadastreExtentLayer();
     cadastreExtentLayer = L.geoJSON(gj, {
       interactive:false,
@@ -1973,7 +1984,7 @@ async function fetchCadastreExtentLots(){
     }).addTo(map);
     console.log('[select lot] extent cadastre lots drawn:', (gj.features || []).length);
   }catch(err){
-    if(!selectLotActive) return;
+    if(!selectLotActive || cadastreExtentGen !== myGen) return;
     console.warn('[select lot] extent cadastre fetch failed:', err);
     statusEl.innerHTML = `<span class="err">Couldn't load lot boundaries: ${escHtml(err.message)}</span>`;
   }
