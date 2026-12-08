@@ -1900,6 +1900,14 @@ document.getElementById('selectLotMultiToggle').addEventListener('change', e=>{
   clearSelectLotPreview();
   clearMultiLotSelection();
   document.getElementById('selectLotStatus').textContent = '';
+  // Ticking this on its own used to do nothing visible on the map -
+  // click-to-select mode (the map click listener, the crosshair cursor,
+  // the zoomed-in cadastre overlay) only ever turned on via the separate
+  // "select a lot" button, so clicks before that was also pressed were
+  // silently ignored ("just not registering"). Turning this on now also
+  // turns on select mode itself, since ticking it is a clear signal the
+  // user is about to start clicking lots.
+  if(selectLotMultiMode && !selectLotActive) setSelectLotActive(true);
 });
 
 document.getElementById('clearMultiLotBtn').addEventListener('click', clearMultiLotSelection);
