@@ -400,7 +400,7 @@ const EXTRA_LAYERS = [
 ];
 
 const LOCAL_PROXY = 'https://groundpatch-proxy.maxstratton12.workers.dev/?url=';
-const PROXY_HOSTS = ['spatialportalarcgis.dpie.nsw.gov.au', 'lmbc.nsw.gov.au', 'mapprod1.environment.nsw.gov.au', 'mapprod2.environment.nsw.gov.au', 'mapprod3.environment.nsw.gov.au', 'maps.six.nsw.gov.au', 'gis.environment.gov.au', 'data.bionet.nsw.gov.au'];
+const PROXY_HOSTS = ['spatialportalarcgis.dpie.nsw.gov.au', 'lmbc.nsw.gov.au', 'mapprod2.environment.nsw.gov.au', 'mapprod3.environment.nsw.gov.au', 'maps.six.nsw.gov.au', 'gis.environment.gov.au', 'data.bionet.nsw.gov.au'];
 
 // Patch brand logo, embedded so the figure export/report work fully
 // offline from any Patch asset server - identical asset to index.html's DOCX_LOGO_JPEG_BASE64.
@@ -994,93 +994,14 @@ const EXCLUDED_EPI_LAYER_NAMES = new Set(['Land Application', 'Land Reservation 
 // id=1, so a plain numeric id is never used alone as a cache/lookup key.
 function layerKey(baseUrl, id){ return `${baseUrl}::${id}`; }
 
-// Service folders to crawl for "every planning layer", beyond the one
-// EPI_Primary_Planning_Layers service queried directly below - on a
-// different host (mapprod1) to EPI_URL itself (mapprod3), and genuinely
-// unverified from this sandbox (no network access to NSW government
-// services to test against). Because of that, this crawl is purely
-// ADDITIVE: it's wrapped so a wrong hostname, an unexpected response
-// shape, or the service being unreachable only means fewer layers get
-// found this way - EPI_URL's own layers and EXTRA_LAYERS below still
-// work exactly as before regardless.
-// mapprod1 confirmed to return the expected folder JSON when fetched
-// directly (verified 2026-12 - services: EPI_Development_Control_Layers,
-// EPI_Land_Use_Layers, EPI_Primary_Planning_Layers, EPI_Protection_Layers,
-// GreenfieldHousingCode, NorthCoastRegionalPlan2036), but the proxy
-// worker (groundpatch-proxy, not part of this repo) currently 403s it -
-// it has its own host allow-list and mapprod1 isn't on it yet, unlike
-// mapprod2/mapprod3. Left in so it starts working with no code change
-// once that's fixed; mapprod3 added alongside it since it's already
-// proven reachable through the proxy (EPI_URL itself, plus the
-// Planning_Portal_Hazard/SydneyTrain_ISEPP layers in EXTRA_LAYERS, both
-// already live on mapprod3's Planning/ePlanning folders).
-const ARCGIS_ROOT_FOLDERS_TO_CRAWL = [
-  'https://mapprod1.environment.nsw.gov.au/arcgis/rest/services/Planning',
-  'https://mapprod1.environment.nsw.gov.au/arcgis/rest/services/ePlanning',
-  'https://mapprod3.environment.nsw.gov.au/arcgis/rest/services/Planning',
-  'https://mapprod3.environment.nsw.gov.au/arcgis/rest/services/ePlanning',
-];
-
-// Every MapServer directly inside an ArcGIS Server services folder (not
-// recursing into subfolders - NSW's Planning/ePlanning folders are
-// assumed flat, as far as this tool can tell without being able to
-// browse them itself).
-async function fetchFolderMapServices(folderUrl){
-  const json = await arcgisFetchJSON(withProxy(`${folderUrl}?f=json`));
-  const servicesRoot = folderUrl.replace(/\/[^/]+$/, '');
-  return (json.services || [])
-    .filter(s => s.type === 'MapServer')
-    .map(s => `${servicesRoot}/${s.name}/MapServer`);
-}
-
-// Every individual (non-group) layer in one MapServer - same filter
-// fetchEpiLayerCatalogue() already applies to EPI_URL itself.
-async function fetchServiceLayerList(serviceUrl){
-  const json = await arcgisFetchJSON(withProxy(`${serviceUrl}/layers?f=json`));
-  return (json.layers || [])
-    .filter(l => !l.subLayerIds || l.subLayerIds.length === 0)
-    .map(l => ({ id: l.id, name: l.name, baseUrl: serviceUrl }));
-}
-
-// Crawls every configured root folder for every layer its services
-// publish. Each folder and each service within it is fetched
-// independently (and swallows its own failure) so one bad service can't
-// stop the rest of the crawl, let alone the rest of discovery.
-async function fetchCrawledLayers(){
-  const found = [];
-  for(const folderUrl of ARCGIS_ROOT_FOLDERS_TO_CRAWL){
-    try{
-      const services = await fetchFolderMapServices(folderUrl);
-      const perService = await runPool(services, 5, async serviceUrl=>{
-        try{ return await fetchServiceLayerList(serviceUrl); }
-        catch(err){ console.warn(`Could not list layers for ${serviceUrl}:`, err); return []; }
-      });
-      perService.forEach(layers => found.push(...layers));
-    }catch(err){
-      console.warn(`Could not list services under ${folderUrl}:`, err);
-    }
-  }
-  return found;
-}
-
 async function fetchEpiLayerCatalogue(){
   const json = await arcgisFetchJSON(withProxy(`${EPI_URL}/layers?f=json`));
   const primary = (json.layers || [])
     .filter(l => !l.subLayerIds || l.subLayerIds.length === 0)
+    .filter(l => !EXCLUDED_EPI_LAYER_NAMES.has(l.name))
     .map(l => ({ id: l.id, name: l.name, baseUrl: EPI_URL }));
   const extras = EXTRA_LAYERS.map(l => ({ id: l.id, name: l.name, baseUrl: l.url }));
-
-  let crawled = [];
-  try{ crawled = await fetchCrawledLayers(); }
-  catch(err){ console.warn('Layer-folder crawl failed; continuing with the fixed layer list only:', err); }
-
-  // Dedupe by (service, id) - the crawl can legitimately rediscover a
-  // layer already in EXTRA_LAYERS (e.g. Flood Planning); when it does,
-  // the crawled copy wins since it reflects whatever the service
-  // actually serves right now rather than a hand-typed snapshot of it.
-  const byKey = new Map();
-  [...primary, ...extras, ...crawled].forEach(l => byKey.set(layerKey(l.baseUrl, l.id), l));
-  return [...byKey.values()].filter(l => !EXCLUDED_EPI_LAYER_NAMES.has(l.name));
+  return [...primary, ...extras];
 }
 
 async function countIntersects(baseUrl, layerId, geom){
@@ -1115,7 +1036,7 @@ document.getElementById('runDiscovery').addEventListener('click', async ()=>{
   const btn = document.getElementById('runDiscovery');
   const statusEl = document.getElementById('discoveryStatus');
   btn.disabled = true;
-  statusEl.textContent = 'Finding every planning layer (this can take a little longer than before)…';
+  statusEl.textContent = 'Fetching the EPI layer catalogue…';
   layerDetailCache.clear();
   featureCache.clear();
   excludedCategories.clear();
