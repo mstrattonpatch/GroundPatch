@@ -1843,7 +1843,26 @@ function clearMultiLotSelection(){
 // "use this as the boundary" the way single-lot mode does - the whole
 // point of multi-select is clicking several lots in a row without an
 // interruption after each one.
-async function toggleMultiLotSelection(e){
+//
+// Clicking several lots in quick succession used to fire that many
+// concurrent fetchLotContainingPoint() requests at once, and most of
+// them would silently fail to register ("mostly isn't highlighting it
+// ... only one will register") - the NSW lookup service (or the proxy in
+// front of it) doesn't appear to handle several overlapping requests
+// from the same client cleanly. multiLotClickQueue serialises every
+// click through this one promise chain so only one request is ever in
+// flight at a time: each click now waits for the one before it to fully
+// finish (including the UI update) before its own request even starts,
+// which costs some total time when clicking many lots quickly but means
+// every click actually registers instead of racing and mostly losing.
+let multiLotClickQueue = Promise.resolve();
+function toggleMultiLotSelection(e){
+  multiLotClickQueue = multiLotClickQueue
+    .then(()=> toggleMultiLotSelectionOnce(e))
+    .catch(err=> console.warn('[select lot] queued multi-lot click failed:', err));
+  return multiLotClickQueue;
+}
+async function toggleMultiLotSelectionOnce(e){
   const statusEl = document.getElementById('selectLotStatus');
   statusEl.innerHTML = 'Finding the lot under that point…';
   try{
@@ -1912,7 +1931,8 @@ document.getElementById('selectLotMultiToggle').addEventListener('change', e=>{
 
 document.getElementById('clearMultiLotBtn').addEventListener('click', clearMultiLotSelection);
 
-document.getElementById('useMultiLotBoundaryBtn').addEventListener('click', ()=>{
+document.getElementById('useMultiLotBoundaryBtn').addEventListener('click', async ()=>{
+  await multiLotClickQueue; // let any click still being looked up finish first, so it isn't silently left out
   if(selectedLots.size === 0) return;
   const entries = Array.from(selectedLots.values());
   const labels = entries.map(en => en.label);
