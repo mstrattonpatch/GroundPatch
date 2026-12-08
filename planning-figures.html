@@ -1003,9 +1003,22 @@ function layerKey(baseUrl, id){ return `${baseUrl}::${id}`; }
 // shape, or the service being unreachable only means fewer layers get
 // found this way - EPI_URL's own layers and EXTRA_LAYERS below still
 // work exactly as before regardless.
+// mapprod1 confirmed to return the expected folder JSON when fetched
+// directly (verified 2026-12 - services: EPI_Development_Control_Layers,
+// EPI_Land_Use_Layers, EPI_Primary_Planning_Layers, EPI_Protection_Layers,
+// GreenfieldHousingCode, NorthCoastRegionalPlan2036), but the proxy
+// worker (groundpatch-proxy, not part of this repo) currently 403s it -
+// it has its own host allow-list and mapprod1 isn't on it yet, unlike
+// mapprod2/mapprod3. Left in so it starts working with no code change
+// once that's fixed; mapprod3 added alongside it since it's already
+// proven reachable through the proxy (EPI_URL itself, plus the
+// Planning_Portal_Hazard/SydneyTrain_ISEPP layers in EXTRA_LAYERS, both
+// already live on mapprod3's Planning/ePlanning folders).
 const ARCGIS_ROOT_FOLDERS_TO_CRAWL = [
   'https://mapprod1.environment.nsw.gov.au/arcgis/rest/services/Planning',
   'https://mapprod1.environment.nsw.gov.au/arcgis/rest/services/ePlanning',
+  'https://mapprod3.environment.nsw.gov.au/arcgis/rest/services/Planning',
+  'https://mapprod3.environment.nsw.gov.au/arcgis/rest/services/ePlanning',
 ];
 
 // Every MapServer directly inside an ArcGIS Server services folder (not
