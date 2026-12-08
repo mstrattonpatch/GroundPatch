@@ -480,6 +480,7 @@ function clearBoundaryLayers(){
   if(boundaryLayer){ map.removeLayer(boundaryLayer); boundaryLayer = null; }
   if(bufferLayer){ map.removeLayer(bufferLayer); bufferLayer = null; }
   if(mapEpiLayerHolder.group){ map.removeLayer(mapEpiLayerHolder.group); mapEpiLayerHolder.group = null; }
+  mapEpiLayerHolder.gen++; // invalidate any in-flight render from the site just left, so it can't re-add stale layers after this
   clearLabelMarkers(map, mapLabelMarkers);
 }
 
@@ -1565,7 +1566,17 @@ document.getElementById('figureUiScaleSlider').addEventListener('input', ()=>{
 // in step 4 should show up immediately on whichever of the two is
 // actually in front of the user, and both need the exact same
 // styling/clipping/labelling, so there is one implementation.
+// Toggling a layer on then quickly off again starts a second call here
+// before the first (slower - still fetching/styling) one has finished.
+// Without a guard, that first call can still complete AFTER the second
+// and re-add a layer that was just turned off, visually "stuck on"
+// despite its checkbox being unchecked. groupHolder.gen is a per-map
+// generation counter: each call claims the next number, and bails out
+// (without touching the map or the shared label-markers array) the
+// moment a newer call has started - a stale call can never win a race
+// against a call that started after it.
 async function renderEpiLayersOn(targetMap, groupHolder, markers, afterRender){
+  const myGen = ++groupHolder.gen;
   if(groupHolder.group){ targetMap.removeLayer(groupHolder.group); groupHolder.group = null; }
   clearLabelMarkers(targetMap, markers);
   const mapLayers = layerRows.filter(r=>r.onMap);
@@ -1577,6 +1588,7 @@ async function renderEpiLayersOn(targetMap, groupHolder, markers, afterRender){
   for(const r of mapLayers){
     try{
       const [detail, rawGj] = await Promise.all([fetchLayerDetail(r.baseUrl, r.id), fetchLayerFeatures(r.baseUrl, r.id)]);
+      if(groupHolder.gen !== myGen) return; // superseded while fetching - stop before touching shared state
       const renderer = detail.drawingInfo && detail.drawingInfo.renderer;
       const excluded = excludedCategories.get(r.key) || new Set();
       // Clipped to the search area (site, or site+buffer) so a parcel-
@@ -1604,16 +1616,17 @@ async function renderEpiLayersOn(targetMap, groupHolder, markers, afterRender){
       document.getElementById('exportStatus').innerHTML = `<span class="err">Could not load ${escHtml(r.name)}: ${escHtml(err.message)}</span>`;
     }
   }
+  if(groupHolder.gen !== myGen) return; // superseded while the last layer was still in flight
   groupHolder.group = group.addTo(targetMap);
   if(afterRender) afterRender();
 }
 
-const figureEpiLayerHolder = { group: null };
+const figureEpiLayerHolder = { group: null, gen: 0 };
 async function renderEpiLayers(){
   await renderEpiLayersOn(figureMap, figureEpiLayerHolder, figureLabelMarkers, bringBoundaryToFront);
 }
 
-const mapEpiLayerHolder = { group: null };
+const mapEpiLayerHolder = { group: null, gen: 0 };
 async function renderEpiLayersOnMainMap(){
   await renderEpiLayersOn(map, mapEpiLayerHolder, mapLabelMarkers, bringMainBoundaryToFront);
 }
