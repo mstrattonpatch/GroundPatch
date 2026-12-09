@@ -8,12 +8,6 @@
 <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700&family=Lora:ital,wght@0,400;0,500;1,400&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css" />
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
-<!-- MapLibre GL + Leaflet bridge: lets the NSW vector-tile basemap (the
-     real "NSW base map", not plain raster tiles) render inside the same
-     Leaflet maps as everything else. -->
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/maplibre-gl@3.6.2/dist/maplibre-gl.css" />
-<script src="https://cdn.jsdelivr.net/npm/maplibre-gl@3.6.2/dist/maplibre-gl.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/@maplibre/maplibre-gl-leaflet@0.1.1/leaflet-maplibre-gl.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Turf.js/6.5.0/turf.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/shpjs/4.0.4/shp.min.js"></script>
 <!-- docx: builds the site statistics Word (.docx) report client-side via
@@ -351,11 +345,11 @@
   <div id="mapStage">
     <div class="select-lot-banner" id="selectLotBanner">Click a lot on the map to select it as your site</div>
     <div id="map"></div>
-    <div id="basemapSwitch" role="group" aria-label="Basemap"><button type="button" data-v="imagery" class="on">Satellite</button><button type="button" data-v="topo">Topographic</button><button type="button" data-v="nswvector">NSW base map &#9888;</button></div>
+    <div id="basemapSwitch" role="group" aria-label="Basemap"><button type="button" data-v="imagery" class="on">Satellite</button><button type="button" data-v="topo">Topographic</button><button type="button" data-v="nswbase">NSW base map</button></div>
     <select id="mapBasemapSelect">
         <option value="imagery" selected>Satellite imagery</option>
         <option value="topo">Topographic</option>
-        <option value="nswvector">NSW base map (roads &amp; labels) &#9888;</option>
+        <option value="nswbase">NSW base map (roads &amp; labels)</option>
       </select>
   </div>
   <div id="figureStage">
@@ -379,7 +373,7 @@
         <select id="figureBasemapSelect">
           <option value="imagery" selected>Satellite imagery</option>
           <option value="topo">Topographic</option>
-          <option value="nswvector">NSW base map (roads &amp; labels) &#9888;</option>
+          <option value="nswbase">NSW base map (roads &amp; labels)</option>
         </select>
       </div>
 
@@ -502,130 +496,20 @@ const EXTRA_LAYERS = [
 ];
 
 const LOCAL_PROXY = 'https://groundpatch-proxy.maxstratton12.workers.dev/?url=';
-const PROXY_HOSTS = ['spatialportalarcgis.dpie.nsw.gov.au', 'lmbc.nsw.gov.au', 'mapprod2.environment.nsw.gov.au', 'mapprod3.environment.nsw.gov.au', 'maps.six.nsw.gov.au', 'gis.environment.gov.au', 'data.bionet.nsw.gov.au', 'portal.spatial.nsw.gov.au'];
+const PROXY_HOSTS = ['spatialportalarcgis.dpie.nsw.gov.au', 'lmbc.nsw.gov.au', 'mapprod2.environment.nsw.gov.au', 'mapprod3.environment.nsw.gov.au', 'maps.six.nsw.gov.au', 'gis.environment.gov.au', 'data.bionet.nsw.gov.au'];
 
-// Real NSW vector basemap (roads & labels), identified from a live Network
-// tab capture of the NSW Spatial Portal viewer. This is an ArcGIS vector
-// tile service, not plain raster tiles, so it's rendered with MapLibre GL
-// (bridged into Leaflet) rather than L.tileLayer. ⚠ Unverified end-to-end -
-// the style JSON, tiles, sprites and font glyphs all need proxying and the
-// Cloudflare Worker proxy has its own separate host allow-list we can't see
-// or edit, so this may need iterating against real browser console/network
-// output if the worker blocks `portal.spatial.nsw.gov.au`.
-const NSW_VECTOR_STYLE_URL = 'https://portal.spatial.nsw.gov.au/vectortileservices/rest/services/Hosted/NSW_BaseMap_VectorTile/VectorTileServer/resources/styles/root.json';
+// The real NSW basemap (roads & labels) - confirmed by a live Network tab
+// capture of the NSW Planning Portal Spatial Viewer itself: it's a plain
+// cached ArcGIS tile service (XYZ tiles, native up to z20), not a vector
+// tile service - so a normal L.tileLayer is all it needs, same as the
+// imagery/topo basemaps below.
+const NSW_BASEMAP_URL = 'https://maps.six.nsw.gov.au/arcgis/rest/services/public/NSW_Base_Map/MapServer';
 
 // Patch brand logo, embedded so the figure export/report work fully
 // offline from any Patch asset server - identical asset to index.html's DOCX_LOGO_JPEG_BASE64.
 const PATCH_LOGO_BASE64 = 'data:image/jpeg;base64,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';
 function needsProxy(url){ try{ return PROXY_HOSTS.some(h => new URL(url).hostname.endsWith(h)); }catch(e){ return false; } }
 function withProxy(url){ return needsProxy(url) ? LOCAL_PROXY + encodeURIComponent(url) : url; }
-
-// Like withProxy(), but for a URL *template* that still has literal
-// {z}/{x}/{y}/{fontstack}/{range}-style placeholders in it (MapLibre GL
-// substitutes those itself, after the style is loaded, by a plain string
-// .replace() - so they have to survive proxying as literal "{...}" text,
-// not get percent-encoded into "%7B...%7D" where that .replace() can no
-// longer find them).
-function withProxyTemplate(url){
-  if(!needsProxy(url)) return url;
-  return LOCAL_PROXY + encodeURIComponent(url).replace(/%7B/g, '{').replace(/%7D/g, '}');
-}
-function resolveAgainst(base, rel){ try{ return new URL(rel, base).href; }catch(e){ return rel; } }
-
-// Fetches the NSW vector basemap's MapLibre style JSON and rewrites every
-// sub-resource it points at (tile templates, sprite sheet, font glyphs) to
-// go through our proxy too, since MapLibre fetches those itself and they'd
-// otherwise hit the real NSW host directly and fail on CORS. Some ArcGIS
-// vector tile styles reference a source by a service "url" rather than a
-// literal tile template - in that case we resolve one extra hop ourselves
-// (fetching that service's own JSON for its "tiles" template) rather than
-// letting MapLibre fetch it, since MapLibre would use the real unproxied
-// template it finds there.
-async function buildProxiedVectorStyle(styleUrl){
-  const resp = await fetch(withProxy(styleUrl));
-  if(!resp.ok) throw new Error(`Could not load NSW vector style: HTTP ${resp.status}`);
-  const style = await resp.json();
-
-  for(const src of Object.values(style.sources || {})){
-    if(Array.isArray(src.tiles) && src.tiles.length){
-      src.tiles = src.tiles.map(t => withProxyTemplate(resolveAgainst(styleUrl, t)));
-      delete src.url;
-      continue;
-    }
-    if(src.url){
-      const serviceRootUrl = resolveAgainst(styleUrl, src.url);
-      try{
-        const sep = serviceRootUrl.includes('?') ? '&' : '?';
-        const metaResp = await fetch(withProxy(`${serviceRootUrl}${sep}f=json`));
-        const meta = metaResp.ok ? await metaResp.json() : null;
-        if(meta && Array.isArray(meta.tiles) && meta.tiles.length){
-          src.tiles = meta.tiles.map(t => withProxyTemplate(resolveAgainst(serviceRootUrl + '/', t)));
-          delete src.url;
-        }else{
-          src.url = withProxy(serviceRootUrl);
-        }
-      }catch(err){
-        console.warn('NSW vector basemap: could not resolve source url', serviceRootUrl, err);
-        src.url = withProxy(serviceRootUrl);
-      }
-    }
-  }
-
-  if(style.sprite){
-    style.sprite = Array.isArray(style.sprite)
-      ? style.sprite.map(s => ({ ...s, url: withProxy(resolveAgainst(styleUrl, s.url)) }))
-      : withProxy(resolveAgainst(styleUrl, style.sprite));
-  }
-  if(style.glyphs){
-    style.glyphs = withProxyTemplate(resolveAgainst(styleUrl, style.glyphs));
-  }
-  return style;
-}
-
-// Fetched once and reused for every basemap toggle on either map, rather
-// than re-fetching/re-rewriting the style JSON (and its service-url hops)
-// every time someone flips the dropdown back to "NSW base map".
-let nswVectorStylePromise = null;
-function getNswVectorStyle(){
-  if(!nswVectorStylePromise) nswVectorStylePromise = buildProxiedVectorStyle(NSW_VECTOR_STYLE_URL);
-  return nswVectorStylePromise;
-}
-
-// For the PNG export there's no on-screen MapLibre canvas already sitting
-// at the exact export bbox/size (the live preview's canvas is whatever
-// size the browser window happens to have it at) - so a short-lived,
-// off-screen MapLibre map is created at exactly the export's centre/scale/
-// pixel size, left to finish loading tiles, screenshotted, then torn down.
-async function captureNswVectorBasemapImage(center, scale, pxW, pxH){
-  const style = await getNswVectorStyle();
-  const container = document.createElement('div');
-  container.style.cssText = `position:fixed;left:-99999px;top:0;width:${pxW}px;height:${pxH}px;`;
-  document.body.appendChild(container);
-  // MapLibre/Mapbox-style zoom assumes 512px tiles; our scaleFromZoom/
-  // zoomFromScale pair (used everywhere else in this file) assumes the
-  // classic 256px-tile XYZ convention Leaflet uses, which is exactly one
-  // zoom level "behind" at the same ground resolution.
-  const zoom = zoomFromScale(scale, center.lat) - 1;
-  return new Promise((resolve, reject)=>{
-    let glMap;
-    const cleanup = ()=>{ try{ glMap && glMap.remove(); }catch(e){} try{ document.body.removeChild(container); }catch(e){} };
-    const timer = setTimeout(()=>{ cleanup(); reject(new Error('timed out waiting for the NSW vector basemap to render')); }, 20000);
-    try{
-      glMap = new maplibregl.Map({
-        container, style, center:[center.lng, center.lat], zoom, bearing:0, pitch:0,
-        interactive:false, attributionControl:false, preserveDrawingBuffer:true,
-      });
-    }catch(err){ clearTimeout(timer); cleanup(); reject(err); return; }
-    glMap.once('idle', ()=>{
-      clearTimeout(timer);
-      const img = new Image();
-      img.onload = ()=>{ cleanup(); resolve(img); };
-      img.onerror = ()=>{ cleanup(); reject(new Error('could not read the rendered NSW basemap')); };
-      img.src = glMap.getCanvas().toDataURL('image/png');
-    });
-    glMap.once('error', (e)=>{ clearTimeout(timer); cleanup(); reject((e && e.error) || new Error('NSW vector basemap failed to render')); });
-  });
-}
 
 const ARCGIS_TIMEOUT_MS = 60000;
 async function arcgisFetchJSON(url){
@@ -1652,7 +1536,7 @@ function niceScaleBarMetres(targetM){
 
 let figureMap = null;
 let figureZoomControl = null;
-let figureBasemapTileLayer = null, figureVectorBasemapLayer = null;
+let figureBasemapTileLayer = null;
 let figureBoundaryLayer = null, figureBufferLayer = null;
 let figureLabelMarkers = [];
 let scaleLocked = false, lockedScale = null;
@@ -1696,44 +1580,29 @@ function addLabelMarker(targetMap, markers, geometry, text){
 const FIGURE_TILE_BASEMAPS = {
   imagery: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
   topo: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}',
+  nswbase: `${NSW_BASEMAP_URL}/tile/{z}/{y}/{x}`,
 };
-const FIGURE_TILE_BASEMAP_MAX_NATIVE_ZOOM = {};
+const FIGURE_TILE_BASEMAP_MAX_NATIVE_ZOOM = { nswbase: 20 };
 
 /* =========================================================
    Site-selection map's own swappable basemap - same FIGURE_TILE_BASEMAPS
    list as the figure compose map below, so a planner can pick their
    preferred basemap before they've even chosen a site, not only once
-   composing a figure. "nswvector" is the real NSW basemap (roads &
-   labels), rendered via MapLibre GL since it's a vector tile service,
-   not plain XYZ raster tiles like the other three options.
+   composing a figure. "nswbase" is the real NSW basemap (roads &
+   labels) - confirmed from a live capture of the Planning Portal's own
+   Network tab to be a plain cached XYZ tile service, so it's just
+   another entry in FIGURE_TILE_BASEMAPS, no special-casing needed.
 ========================================================= */
-let mapBasemapTileLayer = null, mapVectorBasemapLayer = null;
+let mapBasemapTileLayer = null;
 let mapBasemapChoice = 'imagery';
-
-async function addMapVectorBasemap(){
-  try{
-    const style = await getNswVectorStyle();
-    if(mapBasemapChoice !== 'nswvector') return; // user switched away while the style was loading
-    // Dropped into the same pane plain tile basemaps use, so it sits
-    // under the boundary/EPI/cadastre overlays without needing its own
-    // z-index bookkeeping.
-    mapVectorBasemapLayer = L.maplibreGL({ style, interactive:false, pane:'tilePane' }).addTo(map);
-  }catch(err){
-    console.warn('NSW vector basemap failed to load:', err);
-    document.getElementById('exportStatus').innerHTML = `<span class="err">NSW base map could not be loaded (${escHtml(err.message)}).</span>`;
-  }
-}
 
 function setMapBasemap(choice){
   mapBasemapChoice = choice;
   if(mapBasemapTileLayer){ map.removeLayer(mapBasemapTileLayer); mapBasemapTileLayer = null; }
-  if(mapVectorBasemapLayer){ map.removeLayer(mapVectorBasemapLayer); mapVectorBasemapLayer = null; }
   if(FIGURE_TILE_BASEMAPS[choice]){
     const maxNativeZoom = FIGURE_TILE_BASEMAP_MAX_NATIVE_ZOOM[choice] || 19;
     mapBasemapTileLayer = L.tileLayer(FIGURE_TILE_BASEMAPS[choice], { maxZoom:22, maxNativeZoom }).addTo(map);
     mapBasemapTileLayer.bringToBack();
-  }else if(choice === 'nswvector'){
-    addMapVectorBasemap();
   }
 }
 document.getElementById('mapBasemapSelect').addEventListener('change', e=> setMapBasemap(e.target.value));
@@ -1783,29 +1652,13 @@ function currentBboxMerc(){
   return { xmin:x1, ymin:y1, xmax:x2, ymax:y2 };
 }
 
-// "nswvector" is the real NSW basemap (roads & labels) - a vector tile
-// service rendered via MapLibre GL rather than a plain XYZ raster layer.
-async function addFigureVectorBasemap(){
-  try{
-    const style = await getNswVectorStyle();
-    if(figureBasemapChoice !== 'nswvector') return; // user switched away while the style was loading
-    figureVectorBasemapLayer = L.maplibreGL({ style, interactive:false, pane:'tilePane' }).addTo(figureMap);
-  }catch(err){
-    console.warn('NSW vector basemap failed to load:', err);
-    document.getElementById('exportStatus').innerHTML = `<span class="err">NSW base map could not be loaded (${escHtml(err.message)}).</span>`;
-  }
-}
-
 function setFigureBasemap(choice){
   figureBasemapChoice = choice;
   if(figureBasemapTileLayer){ figureMap.removeLayer(figureBasemapTileLayer); figureBasemapTileLayer = null; }
-  if(figureVectorBasemapLayer){ figureMap.removeLayer(figureVectorBasemapLayer); figureVectorBasemapLayer = null; }
   if(FIGURE_TILE_BASEMAPS[choice]){
     const maxNativeZoom = FIGURE_TILE_BASEMAP_MAX_NATIVE_ZOOM[choice] || 19;
     figureBasemapTileLayer = L.tileLayer(FIGURE_TILE_BASEMAPS[choice], { maxZoom:22, maxNativeZoom }).addTo(figureMap);
     figureBasemapTileLayer.bringToBack();
-  }else if(choice === 'nswvector'){
-    addFigureVectorBasemap();
   }
 }
 document.getElementById('figureBasemapSelect').addEventListener('change', e=> setFigureBasemap(e.target.value));
@@ -2321,6 +2174,7 @@ async function exportFigurePng(){
   const BASEMAP_EXPORT_SERVICES = {
     imagery: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer',
     topo: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer',
+    nswbase: NSW_BASEMAP_URL,
   };
   if(BASEMAP_EXPORT_SERVICES[figureBasemapChoice]){
     // The live preview uses these as XYZ tiles for responsive panning,
@@ -2328,16 +2182,13 @@ async function exportFigurePng(){
     // like every other ArcGIS service here - that single request is what
     // actually gets drawn into the figure, at the exact bbox/size the
     // rest of the export uses, so it lines up pixel-for-pixel with
-    // everything else instead of being left out entirely.
+    // everything else instead of being left out entirely. withProxy() is
+    // a no-op for the two Esri hosts and only actually proxies the NSW
+    // government one, which needs it for the canvas-readback CORS check.
     try{
-      const img = await loadImage(`${BASEMAP_EXPORT_SERVICES[figureBasemapChoice]}/export?bbox=${bbox.xmin},${bbox.ymin},${bbox.xmax},${bbox.ymax}&bboxSR=3857&imageSR=3857&size=${mapW},${mapH}&dpi=${DPI}&format=png32&transparent=false&f=image`);
+      const img = await loadImage(withProxy(`${BASEMAP_EXPORT_SERVICES[figureBasemapChoice]}/export?bbox=${bbox.xmin},${bbox.ymin},${bbox.xmax},${bbox.ymax}&bboxSR=3857&imageSR=3857&size=${mapW},${mapH}&dpi=${DPI}&format=png32&transparent=false&f=image`));
       ctx.drawImage(img, 0, TITLE_H, mapW, mapH);
     }catch(err){ warnings.push('Basemap could not be loaded and was left off the figure.'); }
-  }else if(figureBasemapChoice === 'nswvector'){
-    try{
-      const img = await captureNswVectorBasemapImage(center, scale, mapW, mapH);
-      ctx.drawImage(img, 0, TITLE_H, mapW, mapH);
-    }catch(err){ warnings.push('NSW base map could not be loaded and was left off the figure.'); }
   }
 
   // Reversed for the same reason as the live map render - top of the
