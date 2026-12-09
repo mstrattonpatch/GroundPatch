@@ -1749,9 +1749,27 @@ document.getElementById('figBufferToggle').addEventListener('change', redrawFigu
 document.getElementById('boundaryColorSelect').addEventListener('change', redrawFigureVectors);
 document.getElementById('boundaryLineStyleSelect').addEventListener('change', redrawFigureVectors);
 document.getElementById('figClipToSiteToggle').addEventListener('change', ()=>{ renderEpiLayers(); renderFigureLegendPanel(); });
+// The legend panel's width (side placement) is driven by the ui-scale
+// slider, and legend placement itself (side vs in-map) changes the map
+// container's width outright - both resize #figureMap without the
+// browser ever firing a window "resize" event, which is the only thing
+// Leaflet's own auto-invalidateSize listens for. Leaflet's invalidateSize()
+// can compensate for a resize on its own (panning by half the size delta),
+// but that's a pixel-based correction that can drift slightly - especially
+// across the dozens of resize events one slider drag fires - so instead
+// we read the exact centre/zoom first and explicitly re-pin the view to
+// it after invalidating. This is what stops "zoom" or "download" from
+// visibly jumping afterwards: the view never gets a chance to drift.
+function pinFigureMapView(){
+  if(!figureMap) return;
+  const center = figureMap.getCenter(), zoom = figureMap.getZoom();
+  figureMap.invalidateSize({ animate:false, pan:false });
+  figureMap.setView(center, zoom, { animate:false });
+}
+
 document.getElementById('legendPlacementSelect').addEventListener('change', e=>{
   document.getElementById('figurePreviewBody').classList.toggle('legend-inmap', e.target.value === 'inmap');
-  setTimeout(()=> figureMap && figureMap.invalidateSize(), 0);
+  setTimeout(pinFigureMapView, 0);
 });
 
 // Drives the live key/scale-bar/north-arrow size as a single multiplier,
@@ -1763,7 +1781,7 @@ document.getElementById('figureUiScaleSlider').addEventListener('input', ()=>{
   const factor = uiScaleFactor();
   document.getElementById('figureUiScaleValue').textContent = Math.round(factor*100) + '%';
   document.getElementById('figurePreviewBody').style.setProperty('--ui-scale', factor);
-  setTimeout(()=> figureMap && figureMap.invalidateSize(), 0);
+  setTimeout(pinFigureMapView, 0);
 });
 
 // Shared by the main site-selection map (visible before "Compose figure"
@@ -2141,8 +2159,12 @@ async function exportFigurePng(){
   // before the legend layout, basemap, or any other control changed
   // things post-compose) is exactly what would make the export's bbox
   // math disagree with what's actually on screen despite reading the
-  // same zoom/centre.
-  figureMap.invalidateSize();
+  // same zoom/centre. pinFigureMapView() re-measures and then explicitly
+  // re-pins the exact centre/zoom the user had, rather than trusting
+  // Leaflet's own pixel-based pan-compensation for the resize - that's
+  // what keeps this export matching what was on screen a moment ago,
+  // instead of a view that's silently drifted from it.
+  pinFigureMapView();
   // The map panel is sized to EXACTLY match the live figureMap's current
   // pixel size (not a fixed constant) - this is the fix for the export
   // showing a different crop/scale than what was on screen: same zoom
