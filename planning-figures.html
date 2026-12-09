@@ -189,6 +189,16 @@
   <div id="sidebar-scroll">
 
     <section>
+      <h2>Basemap</h2>
+      <select id="mapBasemapSelect">
+        <option value="imagery" selected>Satellite imagery</option>
+        <option value="topo">Topographic</option>
+        <option value="hillshade">Hillshade (terrain)</option>
+        <option value="nswbase">NSW base map (roads &amp; labels) &#9888;</option>
+      </select>
+    </section>
+
+    <section>
       <h2>1. Choose a site</h2>
       <div class="field">
         <label class="field-label" for="addressLotInput">Address or Lot/DP</label>
@@ -290,8 +300,7 @@
       <div>
         <h3>Basemap</h3>
         <select id="figureBasemapSelect">
-          <option value="none" selected>None</option>
-          <option value="imagery">Satellite imagery</option>
+          <option value="imagery" selected>Satellite imagery</option>
           <option value="topo">Topographic</option>
           <option value="hillshade">Hillshade (terrain)</option>
           <option value="nswbase">NSW base map (roads &amp; labels) &#9888;</option>
@@ -463,9 +472,10 @@ function debounce(fn, ms){ let t; return (...a)=>{ clearTimeout(t); t=setTimeout
 // nudge in scale rather than the default's big jump (zoomSnap:1 doubles
 // or halves the ground distance shown per step).
 const map = L.map('map', { zoomSnap:0.1, zoomDelta:0.1, wheelPxPerZoomLevel:240, zoomControl:true, preferCanvas:true }).setView([-33.87, 151.21], 11);
-L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
-  maxZoom:22, maxNativeZoom:19, attribution:'Esri, Maxar, Earthstar Geographics'
-}).addTo(map);
+// The base imagery/topo/hillshade/NSW-base layer itself is swappable
+// (see setMapBasemap() below, once FIGURE_TILE_BASEMAPS exists) - this
+// reference overlay (place names/roads/boundaries) stays on regardless
+// of that choice, as a constant navigation aid for finding a site.
 L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}', {
   maxZoom:22, maxNativeZoom:19, attribution:'Esri'
 }).addTo(map);
@@ -1406,7 +1416,7 @@ let figureBasemapTileLayer = null, figureBasemapOverlay = null;
 let figureBoundaryLayer = null, figureBufferLayer = null;
 let figureLabelMarkers = [];
 let scaleLocked = false, lockedScale = null;
-let figureBasemapChoice = 'none';
+let figureBasemapChoice = 'imagery';
 
 // A layer toggled "on" in step 4 should be visible immediately, on
 // whatever map is actually in front of the user right now - which is
@@ -1453,6 +1463,45 @@ const FIGURE_TILE_BASEMAPS = {
   hillshade: 'https://server.arcgisonline.com/ArcGIS/rest/services/Elevation/World_Hillshade/MapServer/tile/{z}/{y}/{x}',
 };
 const FIGURE_TILE_BASEMAP_MAX_NATIVE_ZOOM = { hillshade: 16 };
+
+/* =========================================================
+   Site-selection map's own swappable basemap - same FIGURE_TILE_BASEMAPS
+   list and "nswbase" live-overlay approach as the figure compose map
+   below, so a planner can pick their preferred basemap before they've
+   even chosen a site, not only once composing a figure.
+========================================================= */
+let mapBasemapTileLayer = null, mapBasemapOverlay = null;
+let mapBasemapChoice = 'imagery';
+
+async function refreshMapBasemapOverlay(){
+  if(mapBasemapChoice !== 'nswbase') return;
+  const size = map.getSize();
+  if(size.x === 0 || size.y === 0) return;
+  if(mapBasemapOverlay){ map.removeLayer(mapBasemapOverlay); mapBasemapOverlay = null; }
+  const b = map.getBounds();
+  const [x1,y1] = lonLatToMerc(b.getWest(), b.getSouth());
+  const [x2,y2] = lonLatToMerc(b.getEast(), b.getNorth());
+  const url = withProxy(`${BASEMAP_URL}/export?bbox=${x1},${y1},${x2},${y2}&bboxSR=3857&imageSR=3857&size=${Math.round(size.x)},${Math.round(size.y)}&dpi=${DPI}&format=png32&transparent=false&f=image`);
+  mapBasemapOverlay = L.imageOverlay(url, map.getBounds(), { opacity:1 }).addTo(map);
+  mapBasemapOverlay.bringToBack();
+}
+const scheduleMapBasemapOverlayRefresh = debounce(refreshMapBasemapOverlay, 350);
+map.on('moveend zoomend', scheduleMapBasemapOverlayRefresh);
+
+function setMapBasemap(choice){
+  mapBasemapChoice = choice;
+  if(mapBasemapTileLayer){ map.removeLayer(mapBasemapTileLayer); mapBasemapTileLayer = null; }
+  if(mapBasemapOverlay){ map.removeLayer(mapBasemapOverlay); mapBasemapOverlay = null; }
+  if(FIGURE_TILE_BASEMAPS[choice]){
+    const maxNativeZoom = FIGURE_TILE_BASEMAP_MAX_NATIVE_ZOOM[choice] || 19;
+    mapBasemapTileLayer = L.tileLayer(FIGURE_TILE_BASEMAPS[choice], { maxZoom:22, maxNativeZoom }).addTo(map);
+    mapBasemapTileLayer.bringToBack();
+  }else if(choice === 'nswbase'){
+    refreshMapBasemapOverlay();
+  }
+}
+document.getElementById('mapBasemapSelect').addEventListener('change', e=> setMapBasemap(e.target.value));
+setMapBasemap(document.getElementById('mapBasemapSelect').value); // establishes the default imagery layer the map used to hardcode
 
 function initFigureMap(){
   if(figureMap) return;
@@ -1744,6 +1793,7 @@ document.getElementById('composeFigureBtn').addEventListener('click', async ()=>
   document.getElementById('figBufferToggleRow').style.display = bufferMetres > 0 ? '' : 'none';
 
   initFigureMap();
+  setFigureBasemap(document.getElementById('figureBasemapSelect').value);
   requestAnimationFrame(()=>{
     figureMap.invalidateSize();
     const centroid = turf.centroid(turf.feature(boundaryGeom)).geometry.coordinates;
