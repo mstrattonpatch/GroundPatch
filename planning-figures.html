@@ -222,7 +222,6 @@
       <select id="mapBasemapSelect">
         <option value="imagery" selected>Satellite imagery</option>
         <option value="topo">Topographic</option>
-        <option value="hillshade">Hillshade (terrain)</option>
         <option value="nswvector">NSW base map (roads &amp; labels) &#9888;</option>
       </select>
     </section>
@@ -331,7 +330,6 @@
         <select id="figureBasemapSelect">
           <option value="imagery" selected>Satellite imagery</option>
           <option value="topo">Topographic</option>
-          <option value="hillshade">Hillshade (terrain)</option>
           <option value="nswvector">NSW base map (roads &amp; labels) &#9888;</option>
         </select>
       </div>
@@ -634,7 +632,7 @@ function debounce(fn, ms){ let t; return (...a)=>{ clearTimeout(t); t=setTimeout
 // nudge in scale rather than the default's big jump (zoomSnap:1 doubles
 // or halves the ground distance shown per step).
 const map = L.map('map', { zoomSnap:0.1, zoomDelta:0.1, wheelPxPerZoomLevel:240, zoomControl:true, preferCanvas:true }).setView([-33.87, 151.21], 11);
-// The base imagery/topo/hillshade/NSW-base layer itself is swappable
+// The base imagery/topo/NSW-vector layer itself is swappable
 // (see setMapBasemap() below, once FIGURE_TILE_BASEMAPS exists) - this
 // reference overlay (place names/roads/boundaries) stays on regardless
 // of that choice, as a constant navigation aid for finding a site.
@@ -1618,13 +1616,8 @@ function addLabelMarker(targetMap, markers, geometry, text){
 const FIGURE_TILE_BASEMAPS = {
   imagery: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
   topo: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}',
-  // Confirmed working (both server.arcgisonline.com and services.arcgisonline.com
-  // are live mirrors) via the NSW Topo Maps Viewer's own network traffic -
-  // a plain raster hillshade layer, native up to z16, upscaled beyond that
-  // the same way the other two basemaps already are.
-  hillshade: 'https://server.arcgisonline.com/ArcGIS/rest/services/Elevation/World_Hillshade/MapServer/tile/{z}/{y}/{x}',
 };
-const FIGURE_TILE_BASEMAP_MAX_NATIVE_ZOOM = { hillshade: 16 };
+const FIGURE_TILE_BASEMAP_MAX_NATIVE_ZOOM = {};
 
 /* =========================================================
    Site-selection map's own swappable basemap - same FIGURE_TILE_BASEMAPS
@@ -2202,7 +2195,6 @@ async function exportFigurePng(){
   const BASEMAP_EXPORT_SERVICES = {
     imagery: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer',
     topo: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer',
-    hillshade: 'https://server.arcgisonline.com/ArcGIS/rest/services/Elevation/World_Hillshade/MapServer',
   };
   if(BASEMAP_EXPORT_SERVICES[figureBasemapChoice]){
     // The live preview uses these as XYZ tiles for responsive panning,
