@@ -148,6 +148,8 @@
   .legend-row .legend-label{ flex:1; min-width:0; }
   .legend-row button.rm{ flex:none; background:none; border:none; color:var(--ink-faint); font-size:calc(22px * var(--ui-scale, 1)); line-height:1; cursor:pointer; padding:2px 4px; }
   .legend-row button.rm:hover{ color:var(--red); }
+  .legend-row-hidden{ opacity:.85; }
+  .legend-row-hidden button.rm:hover{ color:var(--green, #1a7f37); }
   .legend-layer-name{ font-size:calc(19px * var(--ui-scale, 1)); font-weight:700; margin:18px 0 6px; }
   .legend-layer-name:first-child{ margin-top:0; }
   /* Patch logo, pinned to the bottom of the key and centred — matches
@@ -1741,14 +1743,16 @@ async function renderFigureLegendPanel(){
       const renderer = detail.drawingInfo && detail.drawingInfo.renderer;
       const excluded = excludedCategories.get(r.key) || new Set();
       const gj = effectiveFeatures(rawGj);
-      const cats = categoriesFor(renderer, gj.features||[]).filter(c => c.key===null || !excluded.has(c.key));
+      const allCats = categoriesFor(renderer, gj.features||[]);
+      const cats = allCats.filter(c => c.key===null || !excluded.has(c.key));
+      const hiddenCats = allCats.filter(c => c.key!==null && excluded.has(c.key));
 
       const nameDiv = document.createElement('div');
       nameDiv.className = 'legend-layer-name';
       nameDiv.textContent = r.name;
       el.appendChild(nameDiv);
 
-      if(!cats.length){
+      if(!cats.length && !hiddenCats.length){
         const d = document.createElement('div');
         d.style.cssText = 'color:var(--ink-faint);font-size:11px;';
         d.textContent = '(no categories shown)';
@@ -1776,6 +1780,25 @@ async function renderFigureLegendPanel(){
           });
           row.appendChild(rm);
         }
+        el.appendChild(row);
+      });
+      hiddenCats.forEach(cat=>{
+        const row = document.createElement('div'); row.className = 'legend-row legend-row-hidden';
+        const sw = document.createElement('span'); sw.className = 'swatch';
+        sw.style.background = cat.symbol ? esriRgb(cat.symbol.color) : '#ccc';
+        sw.style.opacity = cat.symbol ? esriAlpha(cat.symbol.color) : 1;
+        sw.style.filter = 'grayscale(1)';
+        const label = document.createElement('span'); label.className = 'legend-label'; label.style.opacity = 0.5; label.style.textDecoration = 'line-through'; label.textContent = cat.label;
+        row.appendChild(sw); row.appendChild(label);
+        const add = document.createElement('button');
+        add.type = 'button'; add.className = 'rm'; add.title = 'Add back to the key';
+        add.textContent = '+';
+        add.addEventListener('click', ()=>{
+          const set = excludedCategories.get(r.key);
+          if(set) set.delete(cat.key);
+          renderFigureLegendPanel();
+        });
+        row.appendChild(add);
         el.appendChild(row);
       });
     }catch(err){
