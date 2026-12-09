@@ -8,6 +8,12 @@
 <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700&family=Lora:ital,wght@0,400;0,500;1,400&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css" />
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<!-- MapLibre GL + Leaflet bridge: lets the NSW vector-tile basemap (the
+     real "NSW base map", not plain raster tiles) render inside the same
+     Leaflet maps as everything else. -->
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/maplibre-gl@3.6.2/dist/maplibre-gl.css" />
+<script src="https://cdn.jsdelivr.net/npm/maplibre-gl@3.6.2/dist/maplibre-gl.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@maplibre/maplibre-gl-leaflet@0.1.1/leaflet-maplibre-gl.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Turf.js/6.5.0/turf.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/shpjs/4.0.4/shp.min.js"></script>
 <!-- docx: builds the site statistics Word (.docx) report client-side via
@@ -150,6 +156,27 @@
   .legend-row button.rm:hover{ color:var(--red); }
   .legend-row-hidden{ opacity:.85; }
   .legend-row-hidden button.rm:hover{ color:var(--green, #1a7f37); }
+
+  #pngPreviewModal{
+    display:none; position:fixed; inset:0; background:rgba(16,24,20,.72);
+    z-index:1000; align-items:center; justify-content:center; padding:32px;
+  }
+  #pngPreviewModal.show{ display:flex; }
+  #pngPreviewModal .modal-box{
+    background:var(--panel); border-radius:var(--radius); box-shadow:var(--shadow-md);
+    max-width:min(94vw, 1200px); max-height:92vh; display:flex; flex-direction:column; overflow:hidden;
+  }
+  #pngPreviewModal .modal-head{
+    display:flex; align-items:center; justify-content:space-between; gap:12px;
+    padding:14px 18px; border-bottom:1px solid var(--line);
+  }
+  #pngPreviewModal .modal-head h3{ margin:0; font-size:14px; font-family:var(--sans); font-weight:600; }
+  #pngPreviewModal .modal-head button{ background:none; border:none; font-size:22px; line-height:1; color:var(--ink-soft); cursor:pointer; padding:2px 6px; }
+  #pngPreviewModal .modal-head button:hover{ color:var(--red); }
+  #pngPreviewModal .modal-body{ flex:1; overflow:auto; padding:18px; text-align:center; background:var(--paper); }
+  #pngPreviewModal .modal-body img{ max-width:100%; height:auto; box-shadow:0 2px 10px rgba(0,0,0,.15); background:#fff; }
+  #pngPreviewModal .modal-foot{ display:flex; justify-content:flex-end; gap:10px; padding:12px 18px; border-top:1px solid var(--line); }
+  #pngPreviewModal .modal-foot button{ width:auto; padding:9px 16px; }
   .legend-layer-name{ font-size:calc(19px * var(--ui-scale, 1)); font-weight:700; margin:18px 0 6px; }
   .legend-layer-name:first-child{ margin-top:0; }
   /* Patch logo, pinned to the bottom of the key and centred — matches
@@ -196,7 +223,7 @@
         <option value="imagery" selected>Satellite imagery</option>
         <option value="topo">Topographic</option>
         <option value="hillshade">Hillshade (terrain)</option>
-        <option value="nswbase">NSW base map (roads &amp; labels) &#9888;</option>
+        <option value="nswvector">NSW base map (roads &amp; labels) &#9888;</option>
       </select>
     </section>
 
@@ -305,7 +332,7 @@
           <option value="imagery" selected>Satellite imagery</option>
           <option value="topo">Topographic</option>
           <option value="hillshade">Hillshade (terrain)</option>
-          <option value="nswbase">NSW base map (roads &amp; labels) &#9888;</option>
+          <option value="nswvector">NSW base map (roads &amp; labels) &#9888;</option>
         </select>
       </div>
 
@@ -356,7 +383,8 @@
         <div id="liveScaleReadout" style="margin-top:6px;">1:1,500</div>
       </div>
 
-      <button class="primary" id="downloadPngBtn" style="margin-top:auto;">&#8681; Download PNG</button>
+      <button class="secondary" id="viewPngBtn" style="margin-top:auto;">&#128065; View PNG</button>
+      <button class="primary" id="downloadPngBtn">&#8681; Download PNG</button>
       <div class="status-line" id="exportStatus"></div>
     </div>
 
@@ -375,6 +403,22 @@
 </div>
 
 <canvas id="exportCanvas" style="display:none;"></canvas>
+
+<div id="pngPreviewModal">
+  <div class="modal-box">
+    <div class="modal-head">
+      <h3>Preview</h3>
+      <button type="button" id="pngPreviewCloseBtn" aria-label="Close">&times;</button>
+    </div>
+    <div class="modal-body">
+      <img id="pngPreviewImg" alt="Figure preview">
+    </div>
+    <div class="modal-foot">
+      <button type="button" class="secondary" id="pngPreviewCloseBtn2">Close</button>
+      <button type="button" class="primary" id="pngPreviewDownloadBtn">&#8681; Download PNG</button>
+    </div>
+  </div>
+</div>
 
 <script>
 /* =========================================================
@@ -397,7 +441,6 @@ const ADDRESS_SEARCH_URL = 'https://mapprod2.environment.nsw.gov.au/arcgis/rest/
 // this build (the sandbox that wrote this tool has no network access to
 // test it) and is off by default for that reason. Swap it here if it
 // turns out to be wrong or NSW renames/moves it.
-const BASEMAP_URL = 'https://maps.six.nsw.gov.au/arcgis/rest/services/public/NSW_Base_Map/MapServer';
 
 // Hand-picked layers from other NSW services, outside the main EPI
 // Primary Planning Layers service (which only covers planning-instrument
@@ -412,13 +455,130 @@ const EXTRA_LAYERS = [
 ];
 
 const LOCAL_PROXY = 'https://groundpatch-proxy.maxstratton12.workers.dev/?url=';
-const PROXY_HOSTS = ['spatialportalarcgis.dpie.nsw.gov.au', 'lmbc.nsw.gov.au', 'mapprod2.environment.nsw.gov.au', 'mapprod3.environment.nsw.gov.au', 'maps.six.nsw.gov.au', 'gis.environment.gov.au', 'data.bionet.nsw.gov.au'];
+const PROXY_HOSTS = ['spatialportalarcgis.dpie.nsw.gov.au', 'lmbc.nsw.gov.au', 'mapprod2.environment.nsw.gov.au', 'mapprod3.environment.nsw.gov.au', 'maps.six.nsw.gov.au', 'gis.environment.gov.au', 'data.bionet.nsw.gov.au', 'portal.spatial.nsw.gov.au'];
+
+// Real NSW vector basemap (roads & labels), identified from a live Network
+// tab capture of the NSW Spatial Portal viewer. This is an ArcGIS vector
+// tile service, not plain raster tiles, so it's rendered with MapLibre GL
+// (bridged into Leaflet) rather than L.tileLayer. ⚠ Unverified end-to-end -
+// the style JSON, tiles, sprites and font glyphs all need proxying and the
+// Cloudflare Worker proxy has its own separate host allow-list we can't see
+// or edit, so this may need iterating against real browser console/network
+// output if the worker blocks `portal.spatial.nsw.gov.au`.
+const NSW_VECTOR_STYLE_URL = 'https://portal.spatial.nsw.gov.au/vectortileservices/rest/services/Hosted/NSW_BaseMap_VectorTile/VectorTileServer/resources/styles/root.json';
 
 // Patch brand logo, embedded so the figure export/report work fully
 // offline from any Patch asset server - identical asset to index.html's DOCX_LOGO_JPEG_BASE64.
 const PATCH_LOGO_BASE64 = 'data:image/jpeg;base64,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';
 function needsProxy(url){ try{ return PROXY_HOSTS.some(h => new URL(url).hostname.endsWith(h)); }catch(e){ return false; } }
 function withProxy(url){ return needsProxy(url) ? LOCAL_PROXY + encodeURIComponent(url) : url; }
+
+// Like withProxy(), but for a URL *template* that still has literal
+// {z}/{x}/{y}/{fontstack}/{range}-style placeholders in it (MapLibre GL
+// substitutes those itself, after the style is loaded, by a plain string
+// .replace() - so they have to survive proxying as literal "{...}" text,
+// not get percent-encoded into "%7B...%7D" where that .replace() can no
+// longer find them).
+function withProxyTemplate(url){
+  if(!needsProxy(url)) return url;
+  return LOCAL_PROXY + encodeURIComponent(url).replace(/%7B/g, '{').replace(/%7D/g, '}');
+}
+function resolveAgainst(base, rel){ try{ return new URL(rel, base).href; }catch(e){ return rel; } }
+
+// Fetches the NSW vector basemap's MapLibre style JSON and rewrites every
+// sub-resource it points at (tile templates, sprite sheet, font glyphs) to
+// go through our proxy too, since MapLibre fetches those itself and they'd
+// otherwise hit the real NSW host directly and fail on CORS. Some ArcGIS
+// vector tile styles reference a source by a service "url" rather than a
+// literal tile template - in that case we resolve one extra hop ourselves
+// (fetching that service's own JSON for its "tiles" template) rather than
+// letting MapLibre fetch it, since MapLibre would use the real unproxied
+// template it finds there.
+async function buildProxiedVectorStyle(styleUrl){
+  const resp = await fetch(withProxy(styleUrl));
+  if(!resp.ok) throw new Error(`Could not load NSW vector style: HTTP ${resp.status}`);
+  const style = await resp.json();
+
+  for(const src of Object.values(style.sources || {})){
+    if(Array.isArray(src.tiles) && src.tiles.length){
+      src.tiles = src.tiles.map(t => withProxyTemplate(resolveAgainst(styleUrl, t)));
+      delete src.url;
+      continue;
+    }
+    if(src.url){
+      const serviceRootUrl = resolveAgainst(styleUrl, src.url);
+      try{
+        const sep = serviceRootUrl.includes('?') ? '&' : '?';
+        const metaResp = await fetch(withProxy(`${serviceRootUrl}${sep}f=json`));
+        const meta = metaResp.ok ? await metaResp.json() : null;
+        if(meta && Array.isArray(meta.tiles) && meta.tiles.length){
+          src.tiles = meta.tiles.map(t => withProxyTemplate(resolveAgainst(serviceRootUrl + '/', t)));
+          delete src.url;
+        }else{
+          src.url = withProxy(serviceRootUrl);
+        }
+      }catch(err){
+        console.warn('NSW vector basemap: could not resolve source url', serviceRootUrl, err);
+        src.url = withProxy(serviceRootUrl);
+      }
+    }
+  }
+
+  if(style.sprite){
+    style.sprite = Array.isArray(style.sprite)
+      ? style.sprite.map(s => ({ ...s, url: withProxy(resolveAgainst(styleUrl, s.url)) }))
+      : withProxy(resolveAgainst(styleUrl, style.sprite));
+  }
+  if(style.glyphs){
+    style.glyphs = withProxyTemplate(resolveAgainst(styleUrl, style.glyphs));
+  }
+  return style;
+}
+
+// Fetched once and reused for every basemap toggle on either map, rather
+// than re-fetching/re-rewriting the style JSON (and its service-url hops)
+// every time someone flips the dropdown back to "NSW base map".
+let nswVectorStylePromise = null;
+function getNswVectorStyle(){
+  if(!nswVectorStylePromise) nswVectorStylePromise = buildProxiedVectorStyle(NSW_VECTOR_STYLE_URL);
+  return nswVectorStylePromise;
+}
+
+// For the PNG export there's no on-screen MapLibre canvas already sitting
+// at the exact export bbox/size (the live preview's canvas is whatever
+// size the browser window happens to have it at) - so a short-lived,
+// off-screen MapLibre map is created at exactly the export's centre/scale/
+// pixel size, left to finish loading tiles, screenshotted, then torn down.
+async function captureNswVectorBasemapImage(center, scale, pxW, pxH){
+  const style = await getNswVectorStyle();
+  const container = document.createElement('div');
+  container.style.cssText = `position:fixed;left:-99999px;top:0;width:${pxW}px;height:${pxH}px;`;
+  document.body.appendChild(container);
+  // MapLibre/Mapbox-style zoom assumes 512px tiles; our scaleFromZoom/
+  // zoomFromScale pair (used everywhere else in this file) assumes the
+  // classic 256px-tile XYZ convention Leaflet uses, which is exactly one
+  // zoom level "behind" at the same ground resolution.
+  const zoom = zoomFromScale(scale, center.lat) - 1;
+  return new Promise((resolve, reject)=>{
+    let glMap;
+    const cleanup = ()=>{ try{ glMap && glMap.remove(); }catch(e){} try{ document.body.removeChild(container); }catch(e){} };
+    const timer = setTimeout(()=>{ cleanup(); reject(new Error('timed out waiting for the NSW vector basemap to render')); }, 20000);
+    try{
+      glMap = new maplibregl.Map({
+        container, style, center:[center.lng, center.lat], zoom, bearing:0, pitch:0,
+        interactive:false, attributionControl:false, preserveDrawingBuffer:true,
+      });
+    }catch(err){ clearTimeout(timer); cleanup(); reject(err); return; }
+    glMap.once('idle', ()=>{
+      clearTimeout(timer);
+      const img = new Image();
+      img.onload = ()=>{ cleanup(); resolve(img); };
+      img.onerror = ()=>{ cleanup(); reject(new Error('could not read the rendered NSW basemap')); };
+      img.src = glMap.getCanvas().toDataURL('image/png');
+    });
+    glMap.once('error', (e)=>{ clearTimeout(timer); cleanup(); reject((e && e.error) || new Error('NSW vector basemap failed to render')); });
+  });
+}
 
 const ARCGIS_TIMEOUT_MS = 60000;
 async function arcgisFetchJSON(url){
@@ -1414,7 +1574,7 @@ function niceScaleBarMetres(targetM){
 
 let figureMap = null;
 let figureZoomControl = null;
-let figureBasemapTileLayer = null, figureBasemapOverlay = null;
+let figureBasemapTileLayer = null, figureVectorBasemapLayer = null;
 let figureBoundaryLayer = null, figureBufferLayer = null;
 let figureLabelMarkers = [];
 let scaleLocked = false, lockedScale = null;
@@ -1468,38 +1628,39 @@ const FIGURE_TILE_BASEMAP_MAX_NATIVE_ZOOM = { hillshade: 16 };
 
 /* =========================================================
    Site-selection map's own swappable basemap - same FIGURE_TILE_BASEMAPS
-   list and "nswbase" live-overlay approach as the figure compose map
-   below, so a planner can pick their preferred basemap before they've
-   even chosen a site, not only once composing a figure.
+   list as the figure compose map below, so a planner can pick their
+   preferred basemap before they've even chosen a site, not only once
+   composing a figure. "nswvector" is the real NSW basemap (roads &
+   labels), rendered via MapLibre GL since it's a vector tile service,
+   not plain XYZ raster tiles like the other three options.
 ========================================================= */
-let mapBasemapTileLayer = null, mapBasemapOverlay = null;
+let mapBasemapTileLayer = null, mapVectorBasemapLayer = null;
 let mapBasemapChoice = 'imagery';
 
-async function refreshMapBasemapOverlay(){
-  if(mapBasemapChoice !== 'nswbase') return;
-  const size = map.getSize();
-  if(size.x === 0 || size.y === 0) return;
-  if(mapBasemapOverlay){ map.removeLayer(mapBasemapOverlay); mapBasemapOverlay = null; }
-  const b = map.getBounds();
-  const [x1,y1] = lonLatToMerc(b.getWest(), b.getSouth());
-  const [x2,y2] = lonLatToMerc(b.getEast(), b.getNorth());
-  const url = withProxy(`${BASEMAP_URL}/export?bbox=${x1},${y1},${x2},${y2}&bboxSR=3857&imageSR=3857&size=${Math.round(size.x)},${Math.round(size.y)}&dpi=${DPI}&format=png32&transparent=false&f=image`);
-  mapBasemapOverlay = L.imageOverlay(url, map.getBounds(), { opacity:1 }).addTo(map);
-  mapBasemapOverlay.bringToBack();
+async function addMapVectorBasemap(){
+  try{
+    const style = await getNswVectorStyle();
+    if(mapBasemapChoice !== 'nswvector') return; // user switched away while the style was loading
+    // Dropped into the same pane plain tile basemaps use, so it sits
+    // under the boundary/EPI/cadastre overlays without needing its own
+    // z-index bookkeeping.
+    mapVectorBasemapLayer = L.maplibreGL({ style, interactive:false, pane:'tilePane' }).addTo(map);
+  }catch(err){
+    console.warn('NSW vector basemap failed to load:', err);
+    document.getElementById('exportStatus').innerHTML = `<span class="err">NSW base map could not be loaded (${escHtml(err.message)}).</span>`;
+  }
 }
-const scheduleMapBasemapOverlayRefresh = debounce(refreshMapBasemapOverlay, 350);
-map.on('moveend zoomend', scheduleMapBasemapOverlayRefresh);
 
 function setMapBasemap(choice){
   mapBasemapChoice = choice;
   if(mapBasemapTileLayer){ map.removeLayer(mapBasemapTileLayer); mapBasemapTileLayer = null; }
-  if(mapBasemapOverlay){ map.removeLayer(mapBasemapOverlay); mapBasemapOverlay = null; }
+  if(mapVectorBasemapLayer){ map.removeLayer(mapVectorBasemapLayer); mapVectorBasemapLayer = null; }
   if(FIGURE_TILE_BASEMAPS[choice]){
     const maxNativeZoom = FIGURE_TILE_BASEMAP_MAX_NATIVE_ZOOM[choice] || 19;
     mapBasemapTileLayer = L.tileLayer(FIGURE_TILE_BASEMAPS[choice], { maxZoom:22, maxNativeZoom }).addTo(map);
     mapBasemapTileLayer.bringToBack();
-  }else if(choice === 'nswbase'){
-    refreshMapBasemapOverlay();
+  }else if(choice === 'nswvector'){
+    addMapVectorBasemap();
   }
 }
 document.getElementById('mapBasemapSelect').addEventListener('change', e=> setMapBasemap(e.target.value));
@@ -1510,10 +1671,6 @@ function initFigureMap(){
   figureMap = L.map('figureMap', { zoomSnap:0.1, zoomDelta:0.1, wheelPxPerZoomLevel:240, zoomControl:true, preferCanvas:true });
   figureZoomControl = figureMap.zoomControl;
   L.control.scale({ metric:true, imperial:false, position:'bottomleft' }).addTo(figureMap);
-  // Only the optional raster NSW-base-map backdrop needs re-requesting
-  // on pan/zoom - every other layer is now real vector data, which
-  // Leaflet reprojects itself regardless of container size or view.
-  figureMap.on('moveend zoomend', scheduleBasemapOverlayRefresh);
   figureMap.on('zoomend', ()=>{ if(!scaleLocked) updateLiveScaleReadout(); });
   // Labels only show at 1:10,000 or larger scales - re-evaluate (cheaply,
   // every layer's features are already cached) whenever the zoom changes.
@@ -1553,31 +1710,29 @@ function currentBboxMerc(){
   return { xmin:x1, ymin:y1, xmax:x2, ymax:y2 };
 }
 
-// The NSW base-map option is the one remaining raster layer (a backdrop
-// of roads/labels isn't sensible to download as vector data) - kept
-// isolated and off by default since its endpoint is an unverified guess.
-async function refreshBasemapOverlay(){
-  if(!figureMap || figureBasemapChoice !== 'nswbase') return;
-  const size = figureMap.getSize();
-  if(size.x === 0 || size.y === 0) return;
-  if(figureBasemapOverlay){ figureMap.removeLayer(figureBasemapOverlay); figureBasemapOverlay = null; }
-  const bbox = currentBboxMerc();
-  const url = withProxy(`${BASEMAP_URL}/export?bbox=${bbox.xmin},${bbox.ymin},${bbox.xmax},${bbox.ymax}&bboxSR=3857&imageSR=3857&size=${Math.round(size.x)},${Math.round(size.y)}&dpi=${DPI}&format=png32&transparent=false&f=image`);
-  figureBasemapOverlay = L.imageOverlay(url, figureMap.getBounds(), { opacity:1 }).addTo(figureMap);
-  figureBasemapOverlay.bringToBack();
+// "nswvector" is the real NSW basemap (roads & labels) - a vector tile
+// service rendered via MapLibre GL rather than a plain XYZ raster layer.
+async function addFigureVectorBasemap(){
+  try{
+    const style = await getNswVectorStyle();
+    if(figureBasemapChoice !== 'nswvector') return; // user switched away while the style was loading
+    figureVectorBasemapLayer = L.maplibreGL({ style, interactive:false, pane:'tilePane' }).addTo(figureMap);
+  }catch(err){
+    console.warn('NSW vector basemap failed to load:', err);
+    document.getElementById('exportStatus').innerHTML = `<span class="err">NSW base map could not be loaded (${escHtml(err.message)}).</span>`;
+  }
 }
-const scheduleBasemapOverlayRefresh = debounce(refreshBasemapOverlay, 350);
 
 function setFigureBasemap(choice){
   figureBasemapChoice = choice;
   if(figureBasemapTileLayer){ figureMap.removeLayer(figureBasemapTileLayer); figureBasemapTileLayer = null; }
-  if(figureBasemapOverlay){ figureMap.removeLayer(figureBasemapOverlay); figureBasemapOverlay = null; }
+  if(figureVectorBasemapLayer){ figureMap.removeLayer(figureVectorBasemapLayer); figureVectorBasemapLayer = null; }
   if(FIGURE_TILE_BASEMAPS[choice]){
     const maxNativeZoom = FIGURE_TILE_BASEMAP_MAX_NATIVE_ZOOM[choice] || 19;
     figureBasemapTileLayer = L.tileLayer(FIGURE_TILE_BASEMAPS[choice], { maxZoom:22, maxNativeZoom }).addTo(figureMap);
     figureBasemapTileLayer.bringToBack();
-  }else if(choice === 'nswbase'){
-    refreshBasemapOverlay();
+  }else if(choice === 'nswvector'){
+    addFigureVectorBasemap();
   }
 }
 document.getElementById('figureBasemapSelect').addEventListener('change', e=> setFigureBasemap(e.target.value));
@@ -2060,11 +2215,11 @@ async function exportFigurePng(){
       const img = await loadImage(`${BASEMAP_EXPORT_SERVICES[figureBasemapChoice]}/export?bbox=${bbox.xmin},${bbox.ymin},${bbox.xmax},${bbox.ymax}&bboxSR=3857&imageSR=3857&size=${mapW},${mapH}&dpi=${DPI}&format=png32&transparent=false&f=image`);
       ctx.drawImage(img, 0, TITLE_H, mapW, mapH);
     }catch(err){ warnings.push('Basemap could not be loaded and was left off the figure.'); }
-  }else if(figureBasemapChoice === 'nswbase'){
+  }else if(figureBasemapChoice === 'nswvector'){
     try{
-      const img = await loadImage(withProxy(`${BASEMAP_URL}/export?bbox=${bbox.xmin},${bbox.ymin},${bbox.xmax},${bbox.ymax}&bboxSR=3857&imageSR=3857&size=${mapW},${mapH}&dpi=${DPI}&format=png32&transparent=false&f=image`));
+      const img = await captureNswVectorBasemapImage(center, scale, mapW, mapH);
       ctx.drawImage(img, 0, TITLE_H, mapW, mapH);
-    }catch(err){ warnings.push('Base map could not be loaded and was left off the figure.'); }
+    }catch(err){ warnings.push('NSW base map could not be loaded and was left off the figure.'); }
   }
 
   for(const r of layerRows.filter(x=>x.onMap)){
@@ -2165,17 +2320,24 @@ async function exportFigurePng(){
   return { canvas, warnings };
 }
 
+function figurePngFilename(){
+  return (document.getElementById('figureTitleInputLive').value || 'planning-figure').replace(/[^a-z0-9]+/gi,'_').toLowerCase() + '.png';
+}
+function downloadPngBlob(blob){
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = figurePngFilename();
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
 document.getElementById('downloadPngBtn').addEventListener('click', async ()=>{
   const statusEl = document.getElementById('exportStatus');
   try{
     const { canvas, warnings } = await exportFigurePng();
     canvas.toBlob(blob=>{
       if(!blob){ statusEl.innerHTML = '<span class="err">Could not export - the canvas came back empty.</span>'; return; }
-      const a = document.createElement('a');
-      a.href = URL.createObjectURL(blob);
-      a.download = (document.getElementById('figureTitleInputLive').value || 'planning-figure').replace(/[^a-z0-9]+/gi,'_').toLowerCase() + '.png';
-      a.click();
-      URL.revokeObjectURL(a.href);
+      downloadPngBlob(blob);
       statusEl.innerHTML = warnings.length ? `<span class="err">${warnings.map(escHtml).join(' ')}</span>` : '<span class="ok">Downloaded.</span>';
     }, 'image/png');
   }catch(err){
@@ -2183,6 +2345,53 @@ document.getElementById('downloadPngBtn').addEventListener('click', async ()=>{
     // image, so this should be rare now - surfaced plainly either way
     // rather than a dead button.
     statusEl.innerHTML = `<span class="err">Could not export as PNG (${escHtml(err.message)}).</span>`;
+  }
+});
+
+/* =========================================================
+   View PNG - renders the exact same canvas the download button would,
+   but shows it in a modal first so a planner can check it (scale,
+   labels, legend fit) before committing to a download.
+========================================================= */
+let pngPreviewBlob = null, pngPreviewUrl = null;
+
+function closePngPreview(){
+  document.getElementById('pngPreviewModal').classList.remove('show');
+  if(pngPreviewUrl){ URL.revokeObjectURL(pngPreviewUrl); pngPreviewUrl = null; }
+  document.getElementById('pngPreviewImg').src = '';
+  pngPreviewBlob = null;
+}
+document.getElementById('pngPreviewCloseBtn').addEventListener('click', closePngPreview);
+document.getElementById('pngPreviewCloseBtn2').addEventListener('click', closePngPreview);
+document.getElementById('pngPreviewModal').addEventListener('click', e=>{
+  if(e.target.id === 'pngPreviewModal') closePngPreview();
+});
+document.addEventListener('keydown', e=>{
+  if(e.key === 'Escape' && document.getElementById('pngPreviewModal').classList.contains('show')) closePngPreview();
+});
+document.getElementById('pngPreviewDownloadBtn').addEventListener('click', ()=>{
+  if(pngPreviewBlob) downloadPngBlob(pngPreviewBlob);
+});
+
+document.getElementById('viewPngBtn').addEventListener('click', async ()=>{
+  const statusEl = document.getElementById('exportStatus');
+  const btn = document.getElementById('viewPngBtn');
+  const original = btn.textContent;
+  btn.disabled = true; btn.textContent = 'Rendering…'; statusEl.textContent = '';
+  try{
+    const { canvas, warnings } = await exportFigurePng();
+    canvas.toBlob(blob=>{
+      if(!blob){ statusEl.innerHTML = '<span class="err">Could not render a preview - the canvas came back empty.</span>'; return; }
+      pngPreviewBlob = blob;
+      pngPreviewUrl = URL.createObjectURL(blob);
+      document.getElementById('pngPreviewImg').src = pngPreviewUrl;
+      document.getElementById('pngPreviewModal').classList.add('show');
+      statusEl.innerHTML = warnings.length ? `<span class="err">${warnings.map(escHtml).join(' ')}</span>` : '';
+    }, 'image/png');
+  }catch(err){
+    statusEl.innerHTML = `<span class="err">Could not render a preview (${escHtml(err.message)}).</span>`;
+  }finally{
+    btn.disabled = false; btn.textContent = original;
   }
 });
 
