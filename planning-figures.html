@@ -195,7 +195,11 @@
 
   .leaflet-popup-content{ font-family:var(--sans); font-size:12.5px; }
   .lot-label-tooltip{ background:none; border:none; box-shadow:none; font-weight:700; font-size:11px; color:#1A1C1A; text-shadow:0 0 3px #fff, 0 0 3px #fff, 0 0 3px #fff; }
-  .poly-label-tooltip{ background:none; border:none; box-shadow:none; font-family:Arial, sans-serif; font-weight:400; font-size:10.7px; color:#000000; text-shadow:0 0 2.7px #fff, 0 0 2.7px #fff, 0 0 2.7px #fff, 0 0 2.7px #fff; pointer-events:none; }
+  .poly-label-marker{
+    font-family:Arial, sans-serif; font-weight:400; font-size:calc(10.7px * var(--label-scale, 1));
+    color:#000000; text-shadow:0 0 2.7px #fff, 0 0 2.7px #fff, 0 0 2.7px #fff, 0 0 2.7px #fff;
+    white-space:nowrap; transform:translate(-50%,-50%); cursor:move; user-select:none;
+  }
 
   .select-lot-banner{
     position:absolute; top:14px; left:50%; transform:translateX(-50%); z-index:1000;
@@ -388,6 +392,9 @@
         <label class="ctx-toggle"><input type="checkbox" id="figBoundaryToggle" checked> Site boundary</label>
         <label class="ctx-toggle" id="figBufferToggleRow" style="display:none;"><input type="checkbox" id="figBufferToggle" checked> Search radius (dashed)</label>
         <label class="ctx-toggle"><input type="checkbox" id="figClipToSiteToggle"> Clip layers to site boundary</label>
+        <h3 style="margin-top:12px;">Label size <strong id="figureLabelSizeValue">100%</strong></h3>
+        <input type="range" id="figureLabelSizeSlider" min="50" max="200" step="5" value="100">
+        <p class="note" style="margin-top:6px;">Drag a label on the map to move it - it'll stay there until you search again.</p>
       </div>
 
       <div>
@@ -1153,6 +1160,7 @@ document.getElementById('runDiscovery').addEventListener('click', async ()=>{
   layerDetailCache.clear();
   featureCache.clear();
   excludedCategories.clear();
+  labelOffsets.clear(); // feature indices from the old search are meaningless now
   try{
     const catalogue = await fetchEpiLayerCatalogue();
     let done = 0;
@@ -1588,18 +1596,44 @@ function bringMainBoundaryToFront(){
   if(bufferLayer) bufferLayer.bringToFront();
 }
 
+// Manual label nudges, keyed by "<layerKey>::<feature index>" so a
+// dragged label keeps its adjusted spot across re-renders (zoom,
+// toggling other layers, basemap changes) within the same site search -
+// cleared whenever a new search makes those indices meaningless again
+// (see runDiscovery). Stored as a lat/lon delta from the label's default
+// point-on-feature position, not a screen-pixel offset, so it's the
+// real-world position the planner dragged it to, not a transient
+// on-screen nudge that would drift at a different zoom.
+let labelOffsets = new Map();
+function labelOffsetKey(layerKey, idx){ return `${layerKey}::${idx}`; }
+
 function clearLabelMarkers(targetMap, markers){
   markers.forEach(m=> targetMap.removeLayer(m));
   markers.length = 0;
 }
-function addLabelMarker(targetMap, markers, geometry, text){
+// The marker's own icon IS the visible label text (centred on the
+// anchor point via the CSS transform on .poly-label-marker) rather than
+// an invisible icon plus a separate Leaflet tooltip - that's what makes
+// the visible text itself the draggable handle, not a 0x0 hidden icon.
+function addLabelMarker(targetMap, markers, geometry, text, offsetKey){
   if(!text) return;
   let lon, lat;
   try{ [lon, lat] = turf.pointOnFeature(turf.feature(geometry)).geometry.coordinates; }
   catch(err){ return; }
-  const marker = L.marker([lat, lon], { icon: L.divIcon({ className:'', html:'', iconSize:[0,0] }), interactive:false });
+  const off = offsetKey && labelOffsets.get(offsetKey);
+  const startLat = off ? lat + off.dlat : lat;
+  const startLon = off ? lon + off.dlon : lon;
+  const marker = L.marker([startLat, startLon], {
+    icon: L.divIcon({ className:'poly-label-marker', html: escHtml(text), iconSize:null, iconAnchor:[0,0] }),
+    draggable: !!offsetKey,
+  });
   marker.addTo(targetMap);
-  marker.bindTooltip(text, { permanent:true, direction:'center', className:'poly-label-tooltip' }).openTooltip();
+  if(offsetKey){
+    marker.on('dragend', ()=>{
+      const ll = marker.getLatLng();
+      labelOffsets.set(offsetKey, { dlat: ll.lat - lat, dlon: ll.lng - lon });
+    });
+  }
   markers.push(marker);
 }
 
@@ -1753,6 +1787,16 @@ document.getElementById('figureLogoSizeSlider').addEventListener('input', ()=>{
   document.getElementById('figurePreviewBody').style.setProperty('--logo-scale', factor);
 });
 
+// Size of the on-map category labels (FSR, zoning codes, etc). Set on
+// the document root rather than one map's container, since labels
+// render on both the site-selection map and the figure compose preview.
+function labelSizeFactor(){ return Number(document.getElementById('figureLabelSizeSlider').value) / 100; }
+document.getElementById('figureLabelSizeSlider').addEventListener('input', ()=>{
+  const factor = labelSizeFactor();
+  document.getElementById('figureLabelSizeValue').textContent = Math.round(factor*100) + '%';
+  document.documentElement.style.setProperty('--label-scale', factor);
+});
+
 // Shared by the main site-selection map (visible before "Compose figure"
 // is ever clicked) and the figure compose preview - a layer toggled on
 // in step 4 should show up immediately on whichever of the two is
@@ -1799,8 +1843,8 @@ async function renderEpiLayersOn(targetMap, groupHolder, markers, afterRender){
       }).addTo(group);
 
       if(labelsAllowed){
-        gj.features.forEach(f=>{
-          addLabelMarker(targetMap, markers, f.geometry, labelTextForLayer(r.name, renderer, f.properties||{}));
+        gj.features.forEach((f, idx)=>{
+          addLabelMarker(targetMap, markers, f.geometry, labelTextForLayer(r.name, renderer, f.properties||{}), labelOffsetKey(r.key, idx));
         });
       }
     }catch(err){
@@ -2052,18 +2096,23 @@ function drawGeoJSONFeatures(ctx, gj, renderer, transparency, projectFn){
 // so the export can't show different text than the live preview did.
 // Styling matches the agreed label spec: Arial 8pt regular black, 2pt
 // white halo at full opacity, horizontal placement with no offset.
-function drawFeatureLabels(ctx, gj, layerName, renderer, projectFn){
-  (gj.features||[]).forEach(f=>{
+function drawFeatureLabels(ctx, gj, layerName, layerKey, renderer, projectFn, labelScale){
+  (gj.features||[]).forEach((f, idx)=>{
     if(!f.geometry) return;
     const props = f.properties || {};
     const text = labelTextForLayer(layerName, renderer, props);
     if(!text) return;
     let pt;
     try{ pt = turf.pointOnFeature(f).geometry.coordinates; }catch(err){ return; }
-    const [x, y] = projectFn(pt[0], pt[1]);
+    // Same manual nudge a dragged label marker recorded live, so the
+    // export matches whatever the planner repositioned it to.
+    const off = labelOffsets.get(labelOffsetKey(layerKey, idx));
+    const lon = off ? pt[0] + off.dlon : pt[0];
+    const lat = off ? pt[1] + off.dlat : pt[1];
+    const [x, y] = projectFn(lon, lat);
     ctx.save();
-    ctx.font = `400 ${8*PT_TO_PX}px Arial, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.lineWidth = 2*PT_TO_PX; ctx.strokeStyle = '#FFFFFF';
+    ctx.font = `400 ${8*PT_TO_PX*labelScale}px Arial, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.lineWidth = 2*PT_TO_PX*labelScale; ctx.strokeStyle = '#FFFFFF';
     ctx.strokeText(text, x, y);
     ctx.fillStyle = '#000000';
     ctx.fillText(text, x, y);
@@ -2226,7 +2275,7 @@ async function exportFigurePng(){
       const gj = effectiveFeatures(rawGj);
       drawGeoJSONFeatures(ctx, gj, renderer, transparency, projectToCanvas);
       if(document.getElementById('figLabelsToggle').checked && labelsVisibleAtScale(scale)){
-        drawFeatureLabels(ctx, gj, r.name, renderer, projectToCanvas);
+        drawFeatureLabels(ctx, gj, r.name, r.key, renderer, projectToCanvas, labelSizeFactor());
       }
     }catch(err){ warnings.push(`${r.name} could not be loaded and was left off the figure.`); }
   }
