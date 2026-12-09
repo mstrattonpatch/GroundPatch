@@ -99,6 +99,10 @@
   .layer-row .lr-count{ font-size:10.5px; color:var(--ink-faint); font-family:'IBM Plex Mono', monospace; flex:none; width:38px; text-align:right; }
   .layer-row label.chk{ display:flex; align-items:center; gap:3px; font-size:10px; color:var(--ink-soft); flex:none; }
   .layer-row.empty-row{ opacity:.5; }
+  .lr-order{ display:flex; flex-direction:column; flex:none; }
+  .lr-order button{ width:16px; height:13px; padding:0; border:none; background:none; color:var(--ink-faint); font-size:9px; line-height:1; cursor:pointer; }
+  .lr-order button:hover:not(:disabled){ color:var(--moss); }
+  .lr-order button:disabled{ opacity:.25; cursor:default; }
   .layer-group-head{ font-size:10.5px; font-weight:700; letter-spacing:.04em; text-transform:uppercase; color:var(--ink-faint); margin:12px 0 2px; }
   .layer-group-head:first-child{ margin-top:0; }
   .col-heads{ display:flex; gap:8px; padding-bottom:4px; border-bottom:1px solid var(--line-strong); font-size:9.5px; font-weight:700; text-transform:uppercase; letter-spacing:.05em; color:var(--ink-faint); }
@@ -183,7 +187,7 @@
      wherever the legend content ends, with the slack pushed above it. */
   #figureLegendLogoWrap{ display:none; margin-top:auto; padding-top:calc(20px * var(--ui-scale, 1)); text-align:center; }
   #figureLegendLogoWrap.show{ display:block; }
-  #figureLegendLogoWrap img{ width:calc(110px * var(--ui-scale, 1)); height:calc(110px * var(--ui-scale, 1)); }
+  #figureLegendLogoWrap img{ width:calc(110px * var(--ui-scale, 1) * var(--logo-scale, 1)); height:calc(110px * var(--ui-scale, 1) * var(--logo-scale, 1)); }
 
   /* Leaflet's built-in scale control, made bigger/thicker to match the
      exported figure's scale bar rather than its default small print, and
@@ -368,6 +372,8 @@
           <option value="inmap">In-map key</option>
         </select>
         <label class="ctx-toggle" style="margin-top:8px;"><input type="checkbox" id="figureLogoToggle" checked> Include Patch logo in key</label>
+        <h3 style="margin-top:12px;">Logo size <strong id="figureLogoSizeValue">100%</strong></h3>
+        <input type="range" id="figureLogoSizeSlider" min="40" max="250" step="5" value="100">
       </div>
 
       <div>
@@ -1239,19 +1245,47 @@ document.getElementById('runDiscovery').addEventListener('click', async ()=>{
   }
 });
 
+// Only layers with data at this site ever draw on the map, so only
+// those are reorderable - the order here IS the stacking order (top of
+// this list = on top of the map/export/legend), enforced by reversing
+// this same array wherever it's actually drawn (renderEpiLayersOn,
+// exportFigurePng).
+function moveLayerRow(key, dir){
+  const found = layerRows.filter(r=>r.count>0);
+  const idx = found.findIndex(r=>r.key===key);
+  const swapIdx = dir === 'up' ? idx - 1 : idx + 1;
+  if(idx < 0 || swapIdx < 0 || swapIdx >= found.length) return;
+  [found[idx], found[swapIdx]] = [found[swapIdx], found[idx]];
+  const empty = layerRows.filter(r=>r.count===0);
+  layerRows = [...found, ...empty];
+  renderLayerList();
+  refreshVisibleLayers();
+  renderFigureLegendPanel();
+}
+
 function renderLayerList(){
   const el = document.getElementById('layerList');
   const found = layerRows.filter(r=>r.count>0);
   const empty = layerRows.filter(r=>r.count===0);
-  const rowHtml = r => `
-    <div class="layer-row${r.count===0?' empty-row':''}" data-key="${escHtml(r.key)}">
+  const foundRowHtml = (r, i) => `
+    <div class="layer-row" data-key="${escHtml(r.key)}">
+      <span class="lr-order">
+        <button type="button" class="lr-move" data-dir="up" title="Move up (further on top)" ${i===0?'disabled':''}>&#9650;</button>
+        <button type="button" class="lr-move" data-dir="down" title="Move down (further underneath)" ${i===found.length-1?'disabled':''}>&#9660;</button>
+      </span>
+      <span class="lr-name" title="${escHtml(r.name)}">${escHtml(r.name)}</span>
+      <span class="lr-count">${r.count}</span>
+      <label class="chk"><input type="checkbox" data-role="on" ${r.onMap?'checked':''}></label>
+    </div>`;
+  const emptyRowHtml = r => `
+    <div class="layer-row empty-row" data-key="${escHtml(r.key)}">
       <span class="lr-name" title="${escHtml(r.name)}">${escHtml(r.name)}</span>
       <span class="lr-count">${r.count}</span>
       <label class="chk"><input type="checkbox" data-role="on" ${r.onMap?'checked':''}></label>
     </div>`;
   let html = '';
-  if(found.length) html += `<div class="layer-group-head">Found at this site</div>` + found.map(rowHtml).join('');
-  if(empty.length) html += `<div class="layer-group-head">No data here</div>` + empty.map(rowHtml).join('');
+  if(found.length) html += `<div class="layer-group-head">Found at this site - top of list draws on top of the map</div>` + found.map(foundRowHtml).join('');
+  if(empty.length) html += `<div class="layer-group-head">No data here</div>` + empty.map(emptyRowHtml).join('');
   el.innerHTML = html;
   el.querySelectorAll('.layer-row').forEach(row=>{
     const key = row.dataset.key;
@@ -1264,6 +1298,9 @@ function renderLayerList(){
       r.inKey = e.target.checked;
       refreshVisibleLayers();
     });
+  });
+  el.querySelectorAll('.lr-move').forEach(btn=>{
+    btn.addEventListener('click', ()=> moveLayerRow(btn.closest('.layer-row').dataset.key, btn.dataset.dir));
   });
 }
 
@@ -1784,6 +1821,16 @@ document.getElementById('figureUiScaleSlider').addEventListener('input', ()=>{
   setTimeout(pinFigureMapView, 0);
 });
 
+// Separate multiplier just for the Patch logo, on top of the key's own
+// overall size above - lets the logo be sized independently instead of
+// only ever scaling in lockstep with the legend text/swatches.
+function logoScaleFactor(){ return Number(document.getElementById('figureLogoSizeSlider').value) / 100; }
+document.getElementById('figureLogoSizeSlider').addEventListener('input', ()=>{
+  const factor = logoScaleFactor();
+  document.getElementById('figureLogoSizeValue').textContent = Math.round(factor*100) + '%';
+  document.getElementById('figurePreviewBody').style.setProperty('--logo-scale', factor);
+});
+
 // Shared by the main site-selection map (visible before "Compose figure"
 // is ever clicked) and the figure compose preview - a layer toggled on
 // in step 4 should show up immediately on whichever of the two is
@@ -1802,7 +1849,10 @@ async function renderEpiLayersOn(targetMap, groupHolder, markers, afterRender){
   const myGen = ++groupHolder.gen;
   if(groupHolder.group){ targetMap.removeLayer(groupHolder.group); groupHolder.group = null; }
   clearLabelMarkers(targetMap, markers);
-  const mapLayers = layerRows.filter(r=>r.onMap);
+  // Reversed so the layer at the TOP of the "Choose layers" list ends up
+  // drawn LAST (and so visually on top of the map) - matching the usual
+  // GIS layer-panel convention the drag order is meant to control.
+  const mapLayers = layerRows.filter(r=>r.onMap).reverse();
   if(!mapLayers.length) return;
   const center = targetMap.getCenter();
   const labelsAllowed = document.getElementById('figLabelsToggle').checked
@@ -2236,7 +2286,9 @@ async function exportFigurePng(){
     }catch(err){ warnings.push('NSW base map could not be loaded and was left off the figure.'); }
   }
 
-  for(const r of layerRows.filter(x=>x.onMap)){
+  // Reversed for the same reason as the live map render - top of the
+  // "Choose layers" list draws last, so it ends up on top of the figure.
+  for(const r of layerRows.filter(x=>x.onMap).reverse()){
     try{
       const [detail, rawGj] = await Promise.all([fetchLayerDetail(r.baseUrl, r.id), fetchLayerFeatures(r.baseUrl, r.id)]);
       const renderer = detail.drawingInfo && detail.drawingInfo.renderer;
@@ -2288,7 +2340,7 @@ async function exportFigurePng(){
 
   const items = await buildLegendItems();
   const includeLogo = document.getElementById('figureLogoToggle').checked;
-  const logoSize = Math.round(110 * uiScale);
+  const logoSize = Math.round(110 * uiScale * logoScaleFactor());
   let logoImg = null;
   if(includeLogo){
     try{ logoImg = await loadImage(PATCH_LOGO_BASE64); }
