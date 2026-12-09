@@ -293,6 +293,7 @@
           <option value="none" selected>None</option>
           <option value="imagery">Satellite imagery</option>
           <option value="topo">Topographic</option>
+          <option value="hillshade">Hillshade (terrain)</option>
           <option value="nswbase">NSW base map (roads &amp; labels) &#9888;</option>
         </select>
       </div>
@@ -1445,7 +1446,13 @@ function addLabelMarker(targetMap, markers, geometry, text){
 const FIGURE_TILE_BASEMAPS = {
   imagery: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
   topo: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}',
+  // Confirmed working (both server.arcgisonline.com and services.arcgisonline.com
+  // are live mirrors) via the NSW Topo Maps Viewer's own network traffic -
+  // a plain raster hillshade layer, native up to z16, upscaled beyond that
+  // the same way the other two basemaps already are.
+  hillshade: 'https://server.arcgisonline.com/ArcGIS/rest/services/Elevation/World_Hillshade/MapServer/tile/{z}/{y}/{x}',
 };
+const FIGURE_TILE_BASEMAP_MAX_NATIVE_ZOOM = { hillshade: 16 };
 
 function initFigureMap(){
   if(figureMap) return;
@@ -1515,7 +1522,8 @@ function setFigureBasemap(choice){
   if(figureBasemapTileLayer){ figureMap.removeLayer(figureBasemapTileLayer); figureBasemapTileLayer = null; }
   if(figureBasemapOverlay){ figureMap.removeLayer(figureBasemapOverlay); figureBasemapOverlay = null; }
   if(FIGURE_TILE_BASEMAPS[choice]){
-    figureBasemapTileLayer = L.tileLayer(FIGURE_TILE_BASEMAPS[choice], { maxZoom:22, maxNativeZoom:19 }).addTo(figureMap);
+    const maxNativeZoom = FIGURE_TILE_BASEMAP_MAX_NATIVE_ZOOM[choice] || 19;
+    figureBasemapTileLayer = L.tileLayer(FIGURE_TILE_BASEMAPS[choice], { maxZoom:22, maxNativeZoom }).addTo(figureMap);
     figureBasemapTileLayer.bringToBack();
   }else if(choice === 'nswbase'){
     refreshBasemapOverlay();
@@ -1966,6 +1974,7 @@ async function exportFigurePng(){
   const BASEMAP_EXPORT_SERVICES = {
     imagery: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer',
     topo: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer',
+    hillshade: 'https://server.arcgisonline.com/ArcGIS/rest/services/Elevation/World_Hillshade/MapServer',
   };
   if(BASEMAP_EXPORT_SERVICES[figureBasemapChoice]){
     // The live preview uses these as XYZ tiles for responsive panning,
