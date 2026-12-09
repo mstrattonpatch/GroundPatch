@@ -260,6 +260,14 @@
 
   <div id="sidebar-scroll">
 
+    <div id="resumeBanner" style="display:none;margin:12px 12px 0;padding:12px 14px;background:var(--moss-soft);border:1px solid var(--moss);border-radius:12px;font-size:12.5px;color:var(--ink);">
+      <div id="resumeBannerText"></div>
+      <div style="display:flex;gap:8px;margin-top:10px;">
+        <button type="button" class="primary" id="resumeSessionBtn" style="width:auto;padding:8px 16px;">Resume</button>
+        <button type="button" class="secondary" id="dismissResumeBtn" style="width:auto;padding:8px 16px;">Start fresh</button>
+      </div>
+    </div>
+
     <section>
       <h2>1. Choose a site</h2>
       <div class="field">
@@ -1151,7 +1159,12 @@ async function runPool(items, limit, worker){
   return results;
 }
 
-document.getElementById('runDiscovery').addEventListener('click', async ()=>{
+// Shared by the "Search planning layers" button and session resume
+// (which re-runs the exact same discovery against a restored site/
+// buffer, then overlays the saved onMap/inKey/order onto the freshly-
+// counted rows via beforeRender, rather than trusting old counts a
+// since-changed service might no longer agree with).
+async function discoverLayers(beforeRender){
   if(!searchGeom) return;
   const btn = document.getElementById('runDiscovery');
   const statusEl = document.getElementById('discoveryStatus');
@@ -1175,6 +1188,7 @@ document.getElementById('runDiscovery').addEventListener('click', async ()=>{
     layerRows = counted
       .sort((a,b)=> (b.count>0) - (a.count>0) || a.name.localeCompare(b.name))
       .map(r => ({ ...r, onMap: false, inKey: false })); // off by default - nothing draws until explicitly toggled on
+    if(beforeRender) beforeRender();
     renderLayerList();
     renderEpiLayersOnMainMap(); // clears anything left on the map from a previous search
     const foundCount = layerRows.filter(r=>r.count>0).length;
@@ -1186,7 +1200,8 @@ document.getElementById('runDiscovery').addEventListener('click', async ()=>{
   }finally{
     btn.disabled = false;
   }
-});
+}
+document.getElementById('runDiscovery').addEventListener('click', ()=> discoverLayers());
 
 // Only layers with data at this site ever draw on the map, so only
 // those are reorderable - the order here IS the stacking order (top of
@@ -2788,6 +2803,160 @@ function setPanelHidden(hidden){
 document.getElementById('togglePanelBtn').addEventListener('click', ()=> setPanelHidden(!document.body.classList.contains('panel-hidden')));
 document.getElementById('backToEditBtn').addEventListener('click', ()=> setPanelHidden(false));
 document.querySelectorAll('#rail button').forEach(b=> b.addEventListener('click', ()=> setPanelHidden(false), true));
+
+/* =========================================================
+   Resume a previous session - saved to this browser's localStorage,
+   so closing the tab (or this worker process restarting) doesn't lose
+   a site/layers/figure setup already worked through. Layer counts are
+   always re-verified fresh on resume (discoverLayers), never trusted
+   from the old save, since the live service could've changed; only the
+   on/off/order/key choices built on top of that are restored.
+========================================================= */
+const SESSION_STORAGE_KEY = 'planningFigureMakerSession_v1';
+const SESSION_MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000; // older than this, don't bother offering it back
+
+function serializeSession(){
+  return {
+    savedAt: Date.now(),
+    siteLabel,
+    boundaryGeom,
+    bufferMetres,
+    layerToggles: layerRows.map(r=>({ key:r.key, onMap:r.onMap, inKey:r.inKey })),
+    excludedCategories: Array.from(excludedCategories.entries()).map(([k,set])=>[k, Array.from(set)]),
+    labelOffsets: Array.from(labelOffsets.entries()),
+    settings: {
+      figureTitle: document.getElementById('figureTitleInput').value,
+      mapBasemap: document.getElementById('mapBasemapSelect').value,
+      figureBasemap: document.getElementById('figureBasemapSelect').value,
+      transparency: document.getElementById('transparencySlider').value,
+      figLabelsToggle: document.getElementById('figLabelsToggle').checked,
+      figBoundaryToggle: document.getElementById('figBoundaryToggle').checked,
+      figBufferToggle: document.getElementById('figBufferToggle').checked,
+      figClipToSiteToggle: document.getElementById('figClipToSiteToggle').checked,
+      boundaryColorSelect: document.getElementById('boundaryColorSelect').value,
+      boundaryLineStyleSelect: document.getElementById('boundaryLineStyleSelect').value,
+      legendPlacementSelect: document.getElementById('legendPlacementSelect').value,
+      figureLogoToggle: document.getElementById('figureLogoToggle').checked,
+      logoSize: document.getElementById('figureLogoSizeSlider').value,
+      uiScale: document.getElementById('figureUiScaleSlider').value,
+      labelSize: document.getElementById('figureLabelSizeSlider').value,
+      scaleSelect: document.getElementById('scaleSelect').value,
+      customScaleInput: document.getElementById('customScaleInput').value,
+    }
+  };
+}
+function saveSession(){
+  if(!boundaryGeom) return;
+  try{ localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(serializeSession())); }
+  catch(err){ /* storage unavailable or full - this is a convenience feature, fail silently */ }
+}
+setInterval(()=>{ if(boundaryGeom) saveSession(); }, 5000);
+window.addEventListener('beforeunload', saveSession);
+
+// Overlays the saved onMap/inKey/order plus excludedCategories/
+// labelOffsets onto a freshly re-counted layerRows - called as
+// discoverLayers()'s beforeRender hook, i.e. after its own clear() of
+// those two maps, so the restore actually sticks.
+function applySavedLayerState(saved){
+  const savedOrder = saved.layerToggles.map(t=>t.key);
+  const savedByKey = new Map(saved.layerToggles.map(t=>[t.key, t]));
+  const found = layerRows.filter(r=>r.count>0);
+  const empty = layerRows.filter(r=>r.count===0);
+  found.sort((a,b)=>{
+    const ia = savedOrder.indexOf(a.key), ib = savedOrder.indexOf(b.key);
+    if(ia===-1 && ib===-1) return 0;
+    if(ia===-1) return 1;  // a layer that has data now but didn't before - put it after the restored ones
+    if(ib===-1) return -1;
+    return ia - ib;
+  });
+  layerRows = [...found, ...empty].map(r=>{
+    const t = savedByKey.get(r.key);
+    return t ? { ...r, onMap: t.onMap, inKey: t.inKey } : r;
+  });
+  if(saved.excludedCategories){
+    excludedCategories = new Map(saved.excludedCategories.map(([k, arr])=> [k, new Set(arr)]));
+  }
+  if(saved.labelOffsets){
+    labelOffsets = new Map(saved.labelOffsets);
+  }
+}
+
+function resumeSession(saved){
+  try{
+    document.getElementById('resumeBanner').style.display = 'none';
+    setSelectLotActive(false);
+    clearBoundaryLayers();
+    boundaryGeom = saved.boundaryGeom;
+    siteLabel = saved.siteLabel || '';
+    bufferMetres = saved.bufferMetres || 0;
+    boundaryLayer = L.geoJSON(boundaryGeom, { style:{ color:'#E81717', weight:2.5, fillColor:'#E81717', fillOpacity:0.08 } }).addTo(map);
+    document.getElementById('bufferSlider').value = bufferMetres;
+    document.getElementById('bufferValue').textContent = bufferMetres + ' m';
+    rebuildSearchBuffer(); // sets searchGeom, draws the buffer ring, fits the map to it
+
+    let ha = 0;
+    try{ ha = turf.area(turf.feature(boundaryGeom)) / 10000; }catch(err){ /* exotic geometry - skip the area readout */ }
+    document.getElementById('siteStatus').innerHTML = `<span class="ok">Loaded: ${escHtml(siteLabel)} (${ha.toFixed(2)} ha)</span>`;
+    ['bufferSection','searchSection'].forEach(id=> document.getElementById(id).classList.remove('disabled'));
+
+    // Settings restored directly on their controls take effect the next
+    // time something reads them (mostly at "Compose figure", which
+    // always reads current control values fresh) - the two exceptions
+    // are the main-map basemap and the label size, which have a visible
+    // effect immediately, before any figure is ever composed.
+    const s = saved.settings || {};
+    if(s.figureTitle !== undefined) document.getElementById('figureTitleInput').value = s.figureTitle;
+    if(s.figureBasemap) document.getElementById('figureBasemapSelect').value = s.figureBasemap;
+    if(s.transparency !== undefined) document.getElementById('transparencySlider').value = s.transparency;
+    if(s.figLabelsToggle !== undefined) document.getElementById('figLabelsToggle').checked = s.figLabelsToggle;
+    if(s.figBoundaryToggle !== undefined) document.getElementById('figBoundaryToggle').checked = s.figBoundaryToggle;
+    if(s.figBufferToggle !== undefined) document.getElementById('figBufferToggle').checked = s.figBufferToggle;
+    if(s.figClipToSiteToggle !== undefined) document.getElementById('figClipToSiteToggle').checked = s.figClipToSiteToggle;
+    if(s.boundaryColorSelect) document.getElementById('boundaryColorSelect').value = s.boundaryColorSelect;
+    if(s.boundaryLineStyleSelect) document.getElementById('boundaryLineStyleSelect').value = s.boundaryLineStyleSelect;
+    if(s.legendPlacementSelect) document.getElementById('legendPlacementSelect').value = s.legendPlacementSelect;
+    if(s.figureLogoToggle !== undefined) document.getElementById('figureLogoToggle').checked = s.figureLogoToggle;
+    if(s.logoSize) document.getElementById('figureLogoSizeSlider').value = s.logoSize;
+    if(s.uiScale) document.getElementById('figureUiScaleSlider').value = s.uiScale;
+    if(s.scaleSelect) document.getElementById('scaleSelect').value = s.scaleSelect;
+    if(s.customScaleInput) document.getElementById('customScaleInput').value = s.customScaleInput;
+
+    if(s.mapBasemap){
+      document.getElementById('mapBasemapSelect').value = s.mapBasemap;
+      setMapBasemap(s.mapBasemap);
+      document.querySelectorAll('#basemapSwitch button[data-v]').forEach(b=> b.classList.toggle('on', b.dataset.v === s.mapBasemap));
+    }
+    if(s.labelSize){
+      document.getElementById('figureLabelSizeSlider').value = s.labelSize;
+      document.getElementById('figureLabelSizeValue').textContent = Math.round(s.labelSize) + '%';
+      document.documentElement.style.setProperty('--label-scale', Number(s.labelSize)/100);
+    }
+
+    discoverLayers(()=> applySavedLayerState(saved));
+  }catch(err){
+    console.warn('Could not resume the saved session:', err);
+    document.getElementById('discoveryStatus').innerHTML = `<span class="err">Could not resume the saved session (${escHtml(err.message)}). Starting fresh.</span>`;
+  }
+}
+
+(function checkForResumableSession(){
+  let saved;
+  try{ saved = JSON.parse(localStorage.getItem(SESSION_STORAGE_KEY) || 'null'); }
+  catch(err){ saved = null; }
+  if(!saved || !saved.boundaryGeom || !saved.savedAt) return;
+  if(Date.now() - saved.savedAt > SESSION_MAX_AGE_MS) return;
+  const mins = Math.round((Date.now() - saved.savedAt) / 60000);
+  const agoText = mins < 1 ? 'just now' : mins < 60 ? `${mins} minute${mins===1?'':'s'} ago`
+    : mins < 1440 ? `${Math.round(mins/60)} hour${Math.round(mins/60)===1?'':'s'} ago`
+    : `${Math.round(mins/1440)} day${Math.round(mins/1440)===1?'':'s'} ago`;
+  document.getElementById('resumeBannerText').textContent =
+    `Pick up where you left off on "${saved.siteLabel || 'your last site'}" (saved ${agoText})?`;
+  document.getElementById('resumeBanner').style.display = 'block';
+  document.getElementById('resumeSessionBtn').addEventListener('click', ()=> resumeSession(saved));
+  document.getElementById('dismissResumeBtn').addEventListener('click', ()=>{
+    document.getElementById('resumeBanner').style.display = 'none';
+  });
+})();
 </script>
 </body>
 </html>
