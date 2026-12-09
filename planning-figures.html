@@ -210,25 +210,57 @@
   }
   .select-lot-banner.show{ display:block; }
 </style>
+
+<style id="redesign">
+  /* Redesign: interface chrome only. Map symbology, map labels, legend sizing and PNG export are untouched. */
+  :root{ --ink:#1F2A24; --ink-soft:#55605A; --ink-faint:#6A726C; --paper:#F4F0EE; --line:#DDD8D2; --line-strong:#CFC9C2; --moss:#344E41; --moss-hover:#26392F; --moss-soft:#E3E7D9; --radius:14px; --radius-sm:10px; }
+  #rail{ width:80px; min-width:80px; background:var(--paper); border-right:1px solid var(--line); display:flex; flex-direction:column; align-items:center; gap:6px; padding:14px 0; }
+  #rail img{ width:56px; height:56px; margin-bottom:16px; mix-blend-mode:multiply; }
+  #rail button{ width:64px; height:60px; border:0; background:transparent; color:var(--ink-soft); border-radius:14px; font-size:11px; font-weight:500; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:5px; }
+  #rail button:hover, #rail button.on{ background:var(--moss-soft); color:var(--moss); }
+  #rail svg{ width:21px; height:21px; fill:none; stroke:currentColor; stroke-width:1.5; }
+  #sidebar{ width:360px; min-width:360px; background:var(--paper); }
+  header.brand{ border-bottom:0; padding:22px 20px 10px; }
+  header.brand h1{ font-family:var(--sans); font-size:20px; font-weight:500; letter-spacing:-.01em; }
+  #sidebar section{ margin:0 12px 10px; padding:16px; border:0; border-radius:16px; background:#fff; }
+  #sidebar section h2{ font-size:13px; text-transform:none; letter-spacing:0; color:var(--ink); }
+  input[type=range], input[type=checkbox]{ accent-color:var(--moss); }
+  input[type=text], input[type=number], select{ min-height:42px; background:#fff; }
+  button.primary{ min-height:46px; border-radius:12px; }
+  button.secondary{ min-height:40px; }
+  .layer-row{ border-bottom:0; padding:9px 8px; border-radius:10px; }
+  .layer-row:hover{ background:var(--paper); }
+  .layer-row:has(input:checked){ background:var(--moss-soft); }
+  .layer-row input[type=checkbox]{ width:17px; height:17px; }
+  .col-heads{ padding:0 8px 6px; border-bottom:1px solid var(--line); }
+  #basemapSwitch{ position:absolute; top:14px; right:14px; z-index:1000; display:flex; gap:4px; padding:4px; background:var(--paper); border:1px solid var(--line); border-radius:14px; box-shadow:var(--shadow-md); }
+  #basemapSwitch button{ height:36px; padding:0 14px; border:0; border-radius:10px; background:transparent; color:var(--ink); font-size:12px; font-weight:500; }
+  #basemapSwitch button.on{ background:var(--moss); color:#fff; font-weight:600; }
+  #mapBasemapSelect{ display:none; }
+  .select-lot-banner{ top:70px; }
+  #figureStage.show{ flex-direction:column; }
+  #figureBar{ flex:none; display:flex; align-items:center; gap:10px; padding:10px 16px; background:var(--paper); border-bottom:1px solid var(--line); }
+  #figureBar button{ width:auto; flex:none; padding:0 18px; min-height:42px; }
+  #figureBar .status-line{ flex:1; margin:0; text-align:right; }
+  #figureWork{ flex:1; display:flex; min-height:0; }
+  #figureControls{ order:2; background:var(--paper); border-right:0; border-left:1px solid var(--line); gap:10px; padding:12px; width:290px; min-width:290px; }
+  #figureControls > div{ background:#fff; border-radius:16px; padding:14px; flex:none; }
+  #figureControls h3{ font-size:12px; text-transform:none; letter-spacing:0; color:var(--ink); }
+  #figurePreview{ margin:16px; box-shadow:0 24px 50px -24px rgba(31,42,36,.45); }
+  #selectLotMultiToggle + *, #sidebar label.ctx-toggle{ font-size:12px; }
+  body.panel-hidden #sidebar{ display:none; }
+</style>
 </head>
 <body>
+
+<nav id="rail" aria-label="Steps"><img id="railLogo" alt="Patch"><button type="button" data-go="addressLotInput"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s7-6.2 7-11.5a7 7 0 10-14 0C5 14.8 12 21 12 21zM12 12a2.500 2.500 0 100-5 2.500 2.500 0 000 5z"/></svg>Site</button><button type="button" data-go="searchSection"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l9 5-9 5-9-5zM3 13l9 5 9-5"/></svg>Layers</button><button type="button" data-go="figureSection"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v16H4zM4 9h16M15 9v11"/></svg>Figure</button><button type="button" data-go="downloadReportBtn"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h9l4 4v14H6zM9 12h7M9 16h7"/></svg>Report</button></nav>
 
 <div id="sidebar">
   <header class="brand">
     <h1>Planning Figure Maker</h1>
-    <p>Search a defined list of EPI planning layers at a site, then compose a titled, scaled, cited figure &mdash; no more screenshotting the Spatial Viewer.</p>
   </header>
 
   <div id="sidebar-scroll">
-
-    <section>
-      <h2>Basemap</h2>
-      <select id="mapBasemapSelect">
-        <option value="imagery" selected>Satellite imagery</option>
-        <option value="topo">Topographic</option>
-        <option value="nswvector">NSW base map (roads &amp; labels) &#9888;</option>
-      </select>
-    </section>
 
     <section>
       <h2>1. Choose a site</h2>
@@ -319,10 +351,23 @@
   <div id="mapStage">
     <div class="select-lot-banner" id="selectLotBanner">Click a lot on the map to select it as your site</div>
     <div id="map"></div>
+    <div id="basemapSwitch" role="group" aria-label="Basemap"><button type="button" data-v="imagery" class="on">Satellite</button><button type="button" data-v="topo">Topographic</button><button type="button" data-v="nswvector">NSW base map &#9888;</button></div>
+    <select id="mapBasemapSelect">
+        <option value="imagery" selected>Satellite imagery</option>
+        <option value="topo">Topographic</option>
+        <option value="nswvector">NSW base map (roads &amp; labels) &#9888;</option>
+      </select>
   </div>
   <div id="figureStage">
-    <div id="figureControls">
+    <div id="figureBar">
       <button class="secondary" id="backToEditBtn">&larr; Back to editing</button>
+      <button class="secondary" id="togglePanelBtn">Hide layer panel</button>
+      <div class="status-line" id="exportStatus"></div>
+      <button class="secondary" id="viewPngBtn">View PNG</button>
+      <button class="primary" id="downloadPngBtn">&#8681; Download PNG</button>
+    </div>
+    <div id="figureWork">
+    <div id="figureControls">
 
       <div>
         <h3>Title</h3>
@@ -387,9 +432,6 @@
         <div id="liveScaleReadout" style="margin-top:6px;">1:1,500</div>
       </div>
 
-      <button class="secondary" id="viewPngBtn" style="margin-top:auto;">&#128065; View PNG</button>
-      <button class="primary" id="downloadPngBtn">&#8681; Download PNG</button>
-      <div class="status-line" id="exportStatus"></div>
     </div>
 
     <div id="figurePreview">
@@ -402,6 +444,7 @@
           <div id="figureLegendLogoWrap"><img id="figureLegendLogoImg" alt="Patch"></div>
         </div>
       </div>
+    </div>
     </div>
   </div>
 </div>
@@ -1947,6 +1990,17 @@ async function renderFigureLegendPanel(){
     row.appendChild(label);
     el.appendChild(row);
   }
+  // Matches buildLegendItems() (the export path) exactly, so the editable
+  // key always shows everything the exported figure will - this item was
+  // previously export-only, which made the final PNG's key look bigger/
+  // different from what was being edited with no warning why.
+  if(bufferMetres > 0 && document.getElementById('figBufferToggle').checked){
+    const row = document.createElement('div'); row.className = 'legend-row';
+    row.appendChild(buildLineSwatch('#1A1C1A', true));
+    const label = document.createElement('span'); label.className = 'legend-label'; label.textContent = `Search radius (${bufferMetres}m)`;
+    row.appendChild(label);
+    el.appendChild(row);
+  }
 
   const keyLayers = layerRows.filter(r=>r.inKey);
   if(!keyLayers.length){
@@ -2739,6 +2793,27 @@ document.getElementById('downloadReportBtn').addEventListener('click', ()=>{
     btn.disabled = false; btn.textContent = original;
   });
 });
+
+/* Redesign: step rail and basemap switch */
+document.getElementById('railLogo').src = PATCH_LOGO_BASE64;
+document.querySelectorAll('#rail button').forEach(b=> b.addEventListener('click', ()=>{
+  const el = document.getElementById(b.dataset.go);
+  (el.closest('section') || el).scrollIntoView({ behavior:'smooth', block:'start' });
+  document.querySelectorAll('#rail button').forEach(x=> x.classList.toggle('on', x===b));
+}));
+document.querySelectorAll('#basemapSwitch button').forEach(b=> b.addEventListener('click', ()=>{
+  const sel = document.getElementById('mapBasemapSelect');
+  sel.value = b.dataset.v; sel.dispatchEvent(new Event('change'));
+  document.querySelectorAll('#basemapSwitch button').forEach(x=> x.classList.toggle('on', x===b));
+}));
+function setPanelHidden(hidden){
+  document.body.classList.toggle('panel-hidden', hidden);
+  document.getElementById('togglePanelBtn').textContent = hidden ? 'Show layer panel' : 'Hide layer panel';
+  if(figureMap) setTimeout(pinFigureMapView, 0);
+}
+document.getElementById('togglePanelBtn').addEventListener('click', ()=> setPanelHidden(!document.body.classList.contains('panel-hidden')));
+document.getElementById('backToEditBtn').addEventListener('click', ()=> setPanelHidden(false));
+document.querySelectorAll('#rail button').forEach(b=> b.addEventListener('click', ()=> setPanelHidden(false), true));
 </script>
 </body>
 </html>
