@@ -345,7 +345,7 @@
   <div id="mapStage">
     <div class="select-lot-banner" id="selectLotBanner">Click a lot on the map to select it as your site</div>
     <div id="map"></div>
-    <div id="basemapSwitch" role="group" aria-label="Basemap"><button type="button" data-v="imagery" class="on">Satellite</button><button type="button" data-v="topo">Topographic</button><button type="button" data-v="nswbase">NSW base map</button></div>
+    <div id="basemapSwitch" role="group" aria-label="Basemap"><button type="button" data-v="imagery" class="on">Satellite</button><button type="button" data-v="topo">Topographic</button><button type="button" data-v="nswbase">NSW base map</button><button type="button" id="referenceLabelsBtn" class="on" title="Place-name/road labels overlay - turn off if a basemap's own labels are clashing with it">Labels</button></div>
     <select id="mapBasemapSelect">
         <option value="imagery" selected>Satellite imagery</option>
         <option value="topo">Topographic</option>
@@ -565,13 +565,21 @@ function debounce(fn, ms){ let t; return (...a)=>{ clearTimeout(t); t=setTimeout
 // nudge in scale rather than the default's big jump (zoomSnap:1 doubles
 // or halves the ground distance shown per step).
 const map = L.map('map', { zoomSnap:0.1, zoomDelta:0.1, wheelPxPerZoomLevel:240, zoomControl:true, preferCanvas:true }).setView([-33.87, 151.21], 11);
-// The base imagery/topo/NSW-vector layer itself is swappable
-// (see setMapBasemap() below, once FIGURE_TILE_BASEMAPS exists) - this
-// reference overlay (place names/roads/boundaries) stays on regardless
-// of that choice, as a constant navigation aid for finding a site.
-L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}', {
+// The base imagery/topo/NSW-vector layer itself is swappable (see
+// setMapBasemap() below, once FIGURE_TILE_BASEMAPS exists) - this
+// reference overlay (place names/roads/boundaries) is a constant
+// navigation aid for finding a site, on by default regardless of that
+// choice, but some basemaps (the NSW one especially) already bake their
+// own place/road labels into the image, so the two can visibly clash -
+// hence the toggle, rather than always forcing it on.
+const referenceLabelsLayer = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}', {
   maxZoom:22, maxNativeZoom:19, attribution:'Esri'
 }).addTo(map);
+document.getElementById('referenceLabelsBtn').addEventListener('click', e=>{
+  const on = !e.target.classList.contains('on');
+  e.target.classList.toggle('on', on);
+  if(on) referenceLabelsLayer.addTo(map); else map.removeLayer(referenceLabelsLayer);
+});
 
 let boundaryGeom = null;      // the site itself, WGS84 GeoJSON geometry
 let searchGeom = null;        // boundaryGeom, or buffered if a search buffer is set
@@ -2652,10 +2660,10 @@ document.querySelectorAll('#rail button').forEach(b=> b.addEventListener('click'
   (el.closest('section') || el).scrollIntoView({ behavior:'smooth', block:'start' });
   document.querySelectorAll('#rail button').forEach(x=> x.classList.toggle('on', x===b));
 }));
-document.querySelectorAll('#basemapSwitch button').forEach(b=> b.addEventListener('click', ()=>{
+document.querySelectorAll('#basemapSwitch button[data-v]').forEach(b=> b.addEventListener('click', ()=>{
   const sel = document.getElementById('mapBasemapSelect');
   sel.value = b.dataset.v; sel.dispatchEvent(new Event('change'));
-  document.querySelectorAll('#basemapSwitch button').forEach(x=> x.classList.toggle('on', x===b));
+  document.querySelectorAll('#basemapSwitch button[data-v]').forEach(x=> x.classList.toggle('on', x===b));
 }));
 function setPanelHidden(hidden){
   document.body.classList.toggle('panel-hidden', hidden);
