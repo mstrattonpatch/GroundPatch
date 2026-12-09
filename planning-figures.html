@@ -1348,6 +1348,23 @@ function stylerFor(renderer){
 // the renderer's own category/break labels, not the generic /legend
 // endpoint, so a category hidden via the legend and the map styling
 // are always talking about the exact same key.
+// classBreakInfos on some live NSW renderers (Floor Space Ratio notably)
+// legitimately contains separate breaks - different numeric cutoffs,
+// sometimes even different colours - that format to the exact same
+// label text (e.g. two bands both reading "1.5 - 1.99"). That's real
+// source data, not something to "fix" upstream, but showing the same
+// text twice in a figure's key is just confusing to read - so the
+// legend (not the map, which still keys off the real numeric breaks)
+// collapses same-label entries into one, keeping the first match.
+function dedupeCategoriesByLabel(cats){
+  const seen = new Set();
+  return cats.filter(c=>{
+    if(seen.has(c.label)) return false;
+    seen.add(c.label);
+    return true;
+  });
+}
+
 function categoriesFor(renderer, features){
   if(!renderer) return [];
   if(renderer.type === 'simple'){
@@ -1357,9 +1374,10 @@ function categoriesFor(renderer, features){
     const fields = [renderer.field1, renderer.field2, renderer.field3].filter(Boolean);
     const delim = renderer.fieldDelimiter || ', ';
     const present = new Set(features.map(f=> fields.map(fl=>(f.properties||{})[fl]).join(delim)));
-    return (renderer.uniqueValueInfos||[])
+    const out = (renderer.uniqueValueInfos||[])
       .filter(info=> present.has(info.value))
       .map(info=> ({ key: info.value, label: info.label || String(info.value), symbol: info.symbol }));
+    return dedupeCategoriesByLabel(out);
   }
   if(renderer.type === 'classBreaks'){
     const field = renderer.field;
@@ -1370,7 +1388,7 @@ function categoriesFor(renderer, features){
       const lo = i===0 ? -Infinity : breaks[i-1].classMaxValue;
       if(vals.some(v=>v>lo && v<=b.classMaxValue)) out.push({ key:String(i), label: b.label || String(b.classMaxValue), symbol: b.symbol });
     });
-    return out;
+    return dedupeCategoriesByLabel(out);
   }
   return [];
 }
