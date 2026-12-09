@@ -2146,35 +2146,79 @@ async function buildLegendItems(){
   }
   return items;
 }
-function legendItemHeight(kind, s){ return { heading:34, note:30, line:46, swatch:44 }[kind] * s || 34 * s; }
-function estimateLegendHeight(items, s){ return items.reduce((h,i)=> h + legendItemHeight(i.kind, s), 0); }
-function drawLegendItems(ctx, items, x, startY, maxY, s){
+// Some category labels (long NSW zoning descriptions especially, like
+// "C2 - Environmental Conservation; C2, Environmentally Sensitive
+// Land") are wider than the legend box - previously they just drew
+// straight off the edge uncut. Wrapped across lines instead, with the
+// item's own row height growing to fit, computed identically at
+// estimate time (for sizing the box) and draw time (for actually
+// placing it), so the two never disagree.
+function wrapCanvasText(ctx, text, maxWidth){
+  const words = String(text == null ? '' : text).split(' ');
+  const lines = [];
+  let line = '';
+  words.forEach(word=>{
+    const test = line ? `${line} ${word}` : word;
+    if(line && ctx.measureText(test).width > maxWidth){
+      lines.push(line);
+      line = word;
+    }else{
+      line = test;
+    }
+  });
+  lines.push(line);
+  return lines;
+}
+const LEGEND_ITEM_FONT = {
+  heading: s=> `700 ${22*s}px Montserrat, sans-serif`,
+  note:    s=> `400 ${18*s}px Montserrat, sans-serif`,
+  line:    s=> `400 ${19*s}px Montserrat, sans-serif`,
+  swatch:  s=> `400 ${18*s}px Montserrat, sans-serif`,
+};
+const LEGEND_TEXT_OFFSET = { heading:0, note:0, line:46, swatch:52 }; // px at s=1, before the label text starts
+const LEGEND_WRAP_LINE_HEIGHT = { heading:26, note:22, line:22, swatch:22 }; // px at s=1, for each line after the first
+function legendItemLines(ctx, item, s, availableWidth){
+  ctx.font = LEGEND_ITEM_FONT[item.kind](s);
+  const w = Math.max(30*s, availableWidth - LEGEND_TEXT_OFFSET[item.kind]*s);
+  return wrapCanvasText(ctx, item.label, w);
+}
+function legendItemHeight(ctx, item, s, availableWidth){
+  const base = { heading:34, note:30, line:46, swatch:44 }[item.kind] || 34;
+  const lines = legendItemLines(ctx, item, s, availableWidth);
+  return base*s + (lines.length-1) * LEGEND_WRAP_LINE_HEIGHT[item.kind] * s;
+}
+function estimateLegendHeight(ctx, items, s, availableWidth){
+  return items.reduce((h,i)=> h + legendItemHeight(ctx, i, s, availableWidth), 0);
+}
+function drawLegendItems(ctx, items, x, startY, maxY, s, availableWidth){
   let y = startY;
   for(const item of items){
     if(y > maxY) break;
+    const lines = legendItemLines(ctx, item, s, availableWidth);
+    const lineHeight = LEGEND_WRAP_LINE_HEIGHT[item.kind]*s;
     if(item.kind === 'heading'){
-      ctx.fillStyle = '#1A1C1A'; ctx.font = `700 ${22*s}px Montserrat, sans-serif`; ctx.textAlign='left'; ctx.textBaseline='alphabetic';
-      ctx.fillText(item.label, x, y);
+      ctx.fillStyle = '#1A1C1A'; ctx.textAlign='left'; ctx.textBaseline='alphabetic';
+      lines.forEach((ln,i)=> ctx.fillText(ln, x, y+i*lineHeight));
     }else if(item.kind === 'note'){
-      ctx.fillStyle = '#868B86'; ctx.font = `400 ${18*s}px Montserrat, sans-serif`; ctx.textAlign='left'; ctx.textBaseline='alphabetic';
-      ctx.fillText(item.label, x, y);
+      ctx.fillStyle = '#868B86'; ctx.textAlign='left'; ctx.textBaseline='alphabetic';
+      lines.forEach((ln,i)=> ctx.fillText(ln, x, y+i*lineHeight));
     }else if(item.kind === 'line'){
       ctx.save(); ctx.strokeStyle = item.color; ctx.lineWidth = 5*s;
       if(item.dotted) ctx.setLineDash([9*s,7*s]);
       ctx.beginPath(); ctx.moveTo(x, y-7*s); ctx.lineTo(x+36*s, y-7*s); ctx.stroke();
       ctx.restore();
-      ctx.fillStyle = '#1A1C1A'; ctx.font = `400 ${19*s}px Montserrat, sans-serif`; ctx.textAlign='left'; ctx.textBaseline='alphabetic';
-      ctx.fillText(item.label, x+46*s, y);
+      ctx.fillStyle = '#1A1C1A'; ctx.font = LEGEND_ITEM_FONT.line(s); ctx.textAlign='left'; ctx.textBaseline='alphabetic';
+      lines.forEach((ln,i)=> ctx.fillText(ln, x+46*s, y+i*lineHeight));
     }else if(item.kind === 'swatch'){
       ctx.save();
       ctx.fillStyle = item.color; ctx.globalAlpha = item.alpha;
       ctx.fillRect(x+4*s, y-24*s, 38*s, 26*s);
       ctx.globalAlpha = 1; ctx.strokeStyle = 'rgba(0,0,0,0.3)'; ctx.lineWidth = 1.5; ctx.strokeRect(x+4*s, y-24*s, 38*s, 26*s);
       ctx.restore();
-      ctx.fillStyle = '#1A1C1A'; ctx.font = `400 ${18*s}px Montserrat, sans-serif`; ctx.textAlign='left'; ctx.textBaseline='alphabetic';
-      ctx.fillText(item.label, x+52*s, y);
+      ctx.fillStyle = '#1A1C1A'; ctx.font = LEGEND_ITEM_FONT.swatch(s); ctx.textAlign='left'; ctx.textBaseline='alphabetic';
+      lines.forEach((ln,i)=> ctx.fillText(ln, x+52*s, y+i*lineHeight));
     }
-    y += legendItemHeight(item.kind, s);
+    y += legendItemHeight(ctx, item, s, availableWidth);
   }
   return y;
 }
@@ -2339,10 +2383,10 @@ async function exportFigurePng(){
       itemsMaxY = Math.min(itemsMaxY, logoY - 16*uiScale);
       ctx.drawImage(logoImg, lx + (legendW-logoSize)/2, logoY, logoSize, logoSize);
     }
-    drawLegendItems(ctx, items, lx+28*uiScale, TITLE_H+76*uiScale, itemsMaxY, uiScale);
+    drawLegendItems(ctx, items, lx+28*uiScale, TITLE_H+76*uiScale, itemsMaxY, uiScale, legendW - 48*uiScale);
   }else{
     const boxW = Math.round(420 * uiScale);
-    const boxH = Math.min(estimateLegendHeight(items, uiScale) + 80*uiScale + (logoImg ? logoSize + 24*uiScale : 0), mapH - 32);
+    const boxH = Math.min(estimateLegendHeight(ctx, items, uiScale, boxW - 48*uiScale) + 80*uiScale + (logoImg ? logoSize + 24*uiScale : 0), mapH - 32);
     const boxX = mapW - boxW - 20, boxY = TITLE_H + 20;
     ctx.save();
     ctx.shadowColor = 'rgba(0,0,0,0.25)'; ctx.shadowBlur = 14; ctx.shadowOffsetY = 4;
@@ -2360,7 +2404,7 @@ async function exportFigurePng(){
       itemsMaxY = Math.min(itemsMaxY, logoY - 16*uiScale);
       ctx.drawImage(logoImg, boxX + (boxW-logoSize)/2, logoY, logoSize, logoSize);
     }
-    drawLegendItems(ctx, items, boxX+24*uiScale, boxY+72*uiScale, itemsMaxY, uiScale);
+    drawLegendItems(ctx, items, boxX+24*uiScale, boxY+72*uiScale, itemsMaxY, uiScale, boxW - 48*uiScale);
   }
 
   return { canvas, warnings };
