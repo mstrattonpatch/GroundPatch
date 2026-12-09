@@ -1160,32 +1160,31 @@ function esriAlpha(c){ return (c && c.length > 3) ? c[3]/255 : 1; }
 function transparencyFactor(){ return Number(document.getElementById('transparencySlider').value) / 100; }
 
 // The one function both the live Leaflet styling and the final canvas
-// export draw from, so they can never drift apart. Returns which
-// category (if any) a feature belongs to, the renderer's own symbol
-// for it, and whether it's been removed from the figure via the
-// legend's "×" button.
-function computeFeatureStyle(renderer, props, excluded, transparency){
-  let symbol = null, key = null;
+// export draw from, so they can never drift apart. Returns the renderer's
+// own symbol-derived style for a feature. The legend's "×" button only
+// ever affects excludedCategories/categoriesFor's own legend-list
+// filter below - it does NOT feed into this function, deliberately:
+// removing a category from the key must never also hide it on the map
+// or export, it just stops being named in the key.
+function computeFeatureStyle(renderer, props, transparency){
+  let symbol = null;
   if(!renderer || renderer.type === 'simple'){
     symbol = renderer && renderer.symbol;
   }else if(renderer.type === 'uniqueValue'){
     const fields = [renderer.field1, renderer.field2, renderer.field3].filter(Boolean);
     const delim = renderer.fieldDelimiter || ', ';
-    key = fields.map(f=>props[f]).join(delim);
+    const key = fields.map(f=>props[f]).join(delim);
     const info = (renderer.uniqueValueInfos||[]).find(i=>i.value===key);
     symbol = info ? info.symbol : renderer.defaultSymbol;
   }else if(renderer.type === 'classBreaks'){
     const v = Number(props[renderer.field]);
     const breaks = renderer.classBreakInfos || [];
     const idx = breaks.findIndex((b,i)=> v > (i===0?-Infinity:breaks[i-1].classMaxValue) && v <= b.classMaxValue);
-    key = idx >= 0 ? String(idx) : null;
     symbol = idx >= 0 ? breaks[idx].symbol : renderer.defaultSymbol;
   }
-  if(key !== null && excluded.has(key)) return { skip:true };
-  if(!symbol) return { skip:false, fillRgb:'rgb(190,190,190)', fillAlpha:0.3*transparency, strokeRgb:'rgb(120,120,120)', strokeAlpha:1, weight:1 };
+  if(!symbol) return { fillRgb:'rgb(190,190,190)', fillAlpha:0.3*transparency, strokeRgb:'rgb(120,120,120)', strokeAlpha:1, weight:1 };
   const outlineSym = symbol.outline;
   return {
-    skip:false,
     fillRgb: esriRgb(symbol.color),
     fillAlpha: esriAlpha(symbol.color) * transparency,
     strokeRgb: outlineSym ? esriRgb(outlineSym.color) : 'rgb(50,50,50)',
@@ -1194,10 +1193,9 @@ function computeFeatureStyle(renderer, props, excluded, transparency){
   };
 }
 
-function stylerFor(renderer, excluded){
+function stylerFor(renderer){
   return (feature)=>{
-    const s = computeFeatureStyle(renderer, feature.properties||{}, excluded, transparencyFactor());
-    if(s.skip) return { opacity:0, fillOpacity:0, interactive:false };
+    const s = computeFeatureStyle(renderer, feature.properties||{}, transparencyFactor());
     return { color:s.strokeRgb, opacity:s.strokeAlpha, weight:s.weight, fillColor:s.fillRgb, fillOpacity:s.fillAlpha };
   };
 }
@@ -1590,12 +1588,11 @@ async function renderEpiLayersOn(targetMap, groupHolder, markers, afterRender){
       const [detail, rawGj] = await Promise.all([fetchLayerDetail(r.baseUrl, r.id), fetchLayerFeatures(r.baseUrl, r.id)]);
       if(groupHolder.gen !== myGen) return; // superseded while fetching - stop before touching shared state
       const renderer = detail.drawingInfo && detail.drawingInfo.renderer;
-      const excluded = excludedCategories.get(r.key) || new Set();
       // Clipped to the search area (site, or site+buffer) so a parcel-
       // sized planning polygon doesn't spill past the area being
       // reported on - matches what you flagged in the screenshot.
       const gj = effectiveFeatures(rawGj);
-      const styler = stylerFor(renderer, excluded);
+      const styler = stylerFor(renderer);
       L.geoJSON(gj, {
         style: styler,
         pointToLayer:(f, latlng)=>{
@@ -1606,8 +1603,6 @@ async function renderEpiLayersOn(targetMap, groupHolder, markers, afterRender){
 
       if(labelsAllowed){
         gj.features.forEach(f=>{
-          const style = computeFeatureStyle(renderer, f.properties||{}, excluded, 1);
-          if(style.skip) return;
           addLabelMarker(targetMap, markers, f.geometry, labelTextForLayer(r.name, renderer, f.properties||{}));
         });
       }
@@ -1712,13 +1707,15 @@ async function renderFigureLegendPanel(){
         row.appendChild(sw); row.appendChild(label);
         if(cat.key !== null){
           const rm = document.createElement('button');
-          rm.type = 'button'; rm.className = 'rm'; rm.title = 'Remove from key and map';
+          rm.type = 'button'; rm.className = 'rm'; rm.title = 'Remove from key only - the map keeps showing it';
           rm.textContent = '×';
           rm.addEventListener('click', ()=>{
+            // Legend-only: deliberately doesn't touch the map/export
+            // rendering at all (computeFeatureStyle() no longer takes
+            // excludedCategories into account), just the key's own list.
             if(!excludedCategories.has(r.key)) excludedCategories.set(r.key, new Set());
             excludedCategories.get(r.key).add(cat.key);
             renderFigureLegendPanel();
-            renderEpiLayers();
           });
           row.appendChild(rm);
         }
@@ -1784,10 +1781,10 @@ async function loadImage(url){
   });
 }
 
-function drawGeoJSONFeatures(ctx, gj, renderer, excluded, transparency, projectFn){
+function drawGeoJSONFeatures(ctx, gj, renderer, transparency, projectFn){
   (gj.features||[]).forEach(f=>{
-    const s = computeFeatureStyle(renderer, f.properties||{}, excluded, transparency);
-    if(s.skip || !f.geometry) return;
+    if(!f.geometry) return;
+    const s = computeFeatureStyle(renderer, f.properties||{}, transparency);
     const geom = f.geometry;
     const polys = geom.type==='Polygon' ? [geom.coordinates] : geom.type==='MultiPolygon' ? geom.coordinates : null;
     if(polys){
@@ -1825,11 +1822,10 @@ function drawGeoJSONFeatures(ctx, gj, renderer, excluded, transparency, projectF
 // so the export can't show different text than the live preview did.
 // Styling matches the agreed label spec: Arial 8pt regular black, 2pt
 // white halo at full opacity, horizontal placement with no offset.
-function drawFeatureLabels(ctx, gj, layerName, renderer, excluded, projectFn){
+function drawFeatureLabels(ctx, gj, layerName, renderer, projectFn){
   (gj.features||[]).forEach(f=>{
     if(!f.geometry) return;
     const props = f.properties || {};
-    if(computeFeatureStyle(renderer, props, excluded, 1).skip) return;
     const text = labelTextForLayer(layerName, renderer, props);
     if(!text) return;
     let pt;
@@ -1993,11 +1989,10 @@ async function exportFigurePng(){
     try{
       const [detail, rawGj] = await Promise.all([fetchLayerDetail(r.baseUrl, r.id), fetchLayerFeatures(r.baseUrl, r.id)]);
       const renderer = detail.drawingInfo && detail.drawingInfo.renderer;
-      const excluded = excludedCategories.get(r.key) || new Set();
       const gj = effectiveFeatures(rawGj);
-      drawGeoJSONFeatures(ctx, gj, renderer, excluded, transparency, projectToCanvas);
+      drawGeoJSONFeatures(ctx, gj, renderer, transparency, projectToCanvas);
       if(document.getElementById('figLabelsToggle').checked && labelsVisibleAtScale(scale)){
-        drawFeatureLabels(ctx, gj, r.name, renderer, excluded, projectToCanvas);
+        drawFeatureLabels(ctx, gj, r.name, renderer, projectToCanvas);
       }
     }catch(err){ warnings.push(`${r.name} could not be loaded and was left off the figure.`); }
   }
