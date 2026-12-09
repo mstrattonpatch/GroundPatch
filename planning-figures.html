@@ -1066,7 +1066,7 @@ function rebuildSearchBuffer(){
   if(bufferMetres > 0){
     const buffered = turf.buffer(turf.feature(boundaryGeom), bufferMetres/1000, { units:'kilometers', steps:32 });
     searchGeom = buffered.geometry;
-    bufferLayer = L.geoJSON(searchGeom, { style:{ color:'#000', weight:3, dashArray:'5,4', fill:false } }).addTo(map);
+    bufferLayer = L.geoJSON(searchGeom, { style:{ color:'#000', weight:3, dashArray:'10,7', fill:false } }).addTo(map);
     // Same behaviour as GroundPatch's own assessment-buffer slider - the
     // map zooms/pans to keep the whole buffer in view live as it's dragged,
     // rather than leaving the view fixed on just the (much smaller) site.
@@ -1694,11 +1694,11 @@ function redrawFigureVectors(){
   if(figureBufferLayer){ figureMap.removeLayer(figureBufferLayer); figureBufferLayer = null; }
   if(document.getElementById('figBoundaryToggle').checked && boundaryGeom){
     figureBoundaryLayer = L.geoJSON(boundaryGeom, {
-      style:{ color: boundaryColorHex(), weight:2.5, fill:false, dashArray: boundaryIsDotted() ? '2,4' : null }
+      style:{ color: boundaryColorHex(), weight:2.5, fill:false, dashArray: boundaryIsDotted() ? '9,7' : null }
     }).addTo(figureMap);
   }
   if(bufferMetres > 0 && document.getElementById('figBufferToggle').checked){
-    figureBufferLayer = L.geoJSON(searchGeom, { style:{ color:'#1A1C1A', weight:3, dashArray:'6,4', fill:false } }).addTo(figureMap);
+    figureBufferLayer = L.geoJSON(searchGeom, { style:{ color:'#1A1C1A', weight:3, dashArray:'10,7', fill:false } }).addTo(figureMap);
   }
   renderFigureLegendPanel();
 }
@@ -1852,7 +1852,7 @@ function buildLineSwatch(colorHex, dotted){
   sw.className = 'swatch';
   sw.style.background = 'none';
   sw.style.border = 'none';
-  sw.style.borderBottom = `3px ${dotted ? 'dotted' : 'solid'} ${colorHex}`;
+  sw.style.borderBottom = `3px ${dotted ? 'dashed' : 'solid'} ${colorHex}`;
   sw.style.height = '0';
   sw.style.alignSelf = 'center';
   return sw;
@@ -2111,7 +2111,7 @@ function drawLegendItems(ctx, items, x, startY, maxY, s){
       ctx.fillText(item.label, x, y);
     }else if(item.kind === 'line'){
       ctx.save(); ctx.strokeStyle = item.color; ctx.lineWidth = 5*s;
-      if(item.dotted) ctx.setLineDash([6*s,5*s]);
+      if(item.dotted) ctx.setLineDash([9*s,7*s]);
       ctx.beginPath(); ctx.moveTo(x, y-7*s); ctx.lineTo(x+36*s, y-7*s); ctx.stroke();
       ctx.restore();
       ctx.fillStyle = '#1A1C1A'; ctx.font = `400 ${19*s}px Montserrat, sans-serif`; ctx.textAlign='left'; ctx.textBaseline='alphabetic';
@@ -2232,9 +2232,9 @@ async function exportFigurePng(){
   }
 
   if(document.getElementById('figBoundaryToggle').checked){
-    drawPolygonOutline(boundaryGeom, boundaryColorHex(), boundaryIsDotted() ? [2,4] : null);
+    drawPolygonOutline(boundaryGeom, boundaryColorHex(), boundaryIsDotted() ? [9,7] : null);
   }
-  if(bufferMetres > 0 && document.getElementById('figBufferToggle').checked) drawPolygonOutline(searchGeom, '#1A1C1A', [6,4], 4*uiScale);
+  if(bufferMetres > 0 && document.getElementById('figBufferToggle').checked) drawPolygonOutline(searchGeom, '#1A1C1A', [10,7], 4*uiScale);
 
   ctx.restore(); // end map-panel clip
 
