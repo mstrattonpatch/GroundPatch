@@ -429,7 +429,7 @@
 
       <div>
         <h3>Scale</h3>
-        <label class="lockLabel"><input type="checkbox" id="lockScaleToggle"> Lock scale</label>
+        <label class="lockLabel" title="Also freezes panning/zooming so the view can't shift"><input type="checkbox" id="lockScaleToggle"> Lock scale &amp; view</label>
         <div id="liveScaleReadout" style="margin-top:6px;">1:1,500</div>
       </div>
 
@@ -1692,6 +1692,8 @@ function setFigureLockState(locked){
     figureMap.doubleClickZoom.disable();
     figureMap.touchZoom.disable();
     figureMap.boxZoom.disable();
+    figureMap.dragging.disable();
+    figureMap.keyboard.disable();
     if(figureZoomControl) figureMap.removeControl(figureZoomControl);
   }else{
     lockedScale = null;
@@ -1699,6 +1701,8 @@ function setFigureLockState(locked){
     figureMap.doubleClickZoom.enable();
     figureMap.touchZoom.enable();
     figureMap.boxZoom.enable();
+    figureMap.dragging.enable();
+    figureMap.keyboard.enable();
     if(figureZoomControl) figureZoomControl.addTo(figureMap);
   }
   updateLiveScaleReadout();
