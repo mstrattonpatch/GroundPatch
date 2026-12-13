@@ -508,6 +508,11 @@ const EXTRA_LAYERS = [
   { name: 'Bush Fire Prone Land', url: 'https://mapprod3.environment.nsw.gov.au/arcgis/rest/services/ePlanning/Planning_Portal_Hazard/MapServer', id: 229 },
   { name: 'Biodiversity Values', url: 'https://www.lmbc.nsw.gov.au/arcgis/rest/services/BV/BiodiversityValues/MapServer', id: 0 },
   { name: 'Rail Corridor Protection Zone', url: 'https://mapprod3.environment.nsw.gov.au/arcgis/rest/services/ePlanning/SydneyTrain_ISEPP/MapServer', id: 1 },
+  // Sublayer 3 ("Plant Community Type with labels"), not sublayer 2 (the
+  // raw raster PCT layer this same service also exposes) - 3 is the
+  // queryable vector/polygon one, confirmed already working this exact
+  // way in GroundPatch's own index.html.
+  { name: 'SVTM (Extant PCT)', url: 'https://mapprod3.environment.nsw.gov.au/arcgis/rest/services/VIS/SVTM_NSW_Extant_PCT/MapServer', id: 3 },
 ];
 
 const LOCAL_PROXY = 'https://groundpatch-proxy.maxstratton12.workers.dev/?url=';
@@ -1535,9 +1540,24 @@ function clipFeaturesTo(gj, targetGeom){
 // because it merely intersected the search area. "Clip to site boundary"
 // chooses WHICH geometry to clip to: the tight site polygon when on, or
 // the full search radius (site+buffer) when off - not whether to clip.
-function effectiveFeatures(rawGj){
+// SVTM's "PCT 0: Not Classified" is a catch-all background polygon that
+// can run to hundreds of km² for one feature - real noise, not real
+// vegetation data, and it dwarfs a small site's other PCTs in any area/
+// % breakdown. Name-matched like GroundPatch's own isUnclassifiedSVTM
+// check (same two fields, same rule) rather than a generic "hide huge
+// features" rule, so only this specific known catch-all is dropped -
+// nothing else gets silently filtered out of the map/legend/report.
+function isUnclassifiedSvtmFeature(layerName, props){
+  if(layerName !== 'SVTM (Extant PCT)') return false;
+  const id = props && (props.PCTID ?? props.PCT_ID);
+  const name = props && (props.PCTName || props.PCT_Name || '');
+  return String(id) === '0' || /not classified/i.test(String(name));
+}
+function effectiveFeatures(rawGj, layerName){
   const target = document.getElementById('figClipToSiteToggle').checked ? boundaryGeom : searchGeom;
-  return clipFeaturesTo(rawGj, target);
+  const clipped = clipFeaturesTo(rawGj, target);
+  if(!layerName) return clipped;
+  return { ...clipped, features: (clipped.features||[]).filter(f=> !isUnclassifiedSvtmFeature(layerName, f.properties||{})) };
 }
 
 function boundaryColorHex(){
@@ -1851,7 +1871,7 @@ async function renderEpiLayersOn(targetMap, groupHolder, markers, afterRender){
       // Clipped to the search area (site, or site+buffer) so a parcel-
       // sized planning polygon doesn't spill past the area being
       // reported on - matches what you flagged in the screenshot.
-      const gj = effectiveFeatures(rawGj);
+      const gj = effectiveFeatures(rawGj, r.name);
       const styler = stylerFor(renderer);
       L.geoJSON(gj, {
         style: styler,
@@ -1954,7 +1974,7 @@ async function renderFigureLegendPanel(){
       const [detail, rawGj] = await Promise.all([fetchLayerDetail(r.baseUrl, r.id), fetchLayerFeatures(r.baseUrl, r.id)]);
       const renderer = detail.drawingInfo && detail.drawingInfo.renderer;
       const excluded = excludedCategories.get(r.key) || new Set();
-      const gj = effectiveFeatures(rawGj);
+      const gj = effectiveFeatures(rawGj, r.name);
       const allCats = categoriesFor(renderer, gj.features||[]);
       const cats = allCats.filter(c => c.key===null || !excluded.has(c.key));
       const hiddenCats = allCats.filter(c => c.key!==null && excluded.has(c.key));
@@ -2157,7 +2177,7 @@ async function buildLegendItems(){
     catch(err){ continue; } // already warned about above if it's also on the map; if key-only and failing, just skip its legend block
     const renderer = detail.drawingInfo && detail.drawingInfo.renderer;
     const excluded = excludedCategories.get(r.key) || new Set();
-    const gj = effectiveFeatures(rawGj);
+    const gj = effectiveFeatures(rawGj, r.name);
     const cats = categoriesFor(renderer, gj.features||[]).filter(c => c.key===null || !excluded.has(c.key));
     items.push({ kind:'heading', label: r.name });
     if(!cats.length){ items.push({ kind:'note', label:'(no categories shown)' }); continue; }
@@ -2335,7 +2355,7 @@ async function exportFigurePng(){
     try{
       const [detail, rawGj] = await Promise.all([fetchLayerDetail(r.baseUrl, r.id), fetchLayerFeatures(r.baseUrl, r.id)]);
       const renderer = detail.drawingInfo && detail.drawingInfo.renderer;
-      const gj = effectiveFeatures(rawGj);
+      const gj = effectiveFeatures(rawGj, r.name);
       drawGeoJSONFeatures(ctx, gj, renderer, transparency, projectToCanvas);
       if(document.getElementById('figLabelsToggle').checked && labelsVisibleAtScale(scale)){
         drawFeatureLabels(ctx, gj, r.name, r.key, renderer, projectToCanvas, labelSizeFactor());
@@ -2710,8 +2730,8 @@ async function generatePlanningReportDocx(){
     try{
       const [detail, rawGj] = await Promise.all([fetchLayerDetail(r.baseUrl, r.id), fetchLayerFeatures(r.baseUrl, r.id)]);
       const renderer = detail.drawingInfo && detail.drawingInfo.renderer;
-      const siteFeatures = clipFeaturesTo(rawGj, boundaryGeom).features;
-      const bufferFeatures = clipFeaturesTo(rawGj, searchGeom).features;
+      const siteFeatures = clipFeaturesTo(rawGj, boundaryGeom).features.filter(f=> !isUnclassifiedSvtmFeature(r.name, f.properties||{}));
+      const bufferFeatures = clipFeaturesTo(rawGj, searchGeom).features.filter(f=> !isUnclassifiedSvtmFeature(r.name, f.properties||{}));
       perLayerStats.push({
         layerName: r.name,
         siteRows: areaStatsByCategory(renderer, siteFeatures),
